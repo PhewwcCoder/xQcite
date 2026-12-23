@@ -26,6 +26,8 @@
 | 8 | Raw rant | 10 | 3 | 2 | 2 | 717 ms | |
 | 9 | Cleanup | 11 | 1 | 2 | 1 | 683 ms | |
 
+![Nine Haiku frog games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](../../../assets/frog-haiku.png)
+
 **By the rule written beforehand, the result is mixed.** xQcite needed a checklist lead of at least 1 point and did not get it. Its rating was not lower than the others, but only because it tied with the raw rant.
 
 ## What we learned

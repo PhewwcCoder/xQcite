@@ -143,6 +143,16 @@ We gave the same rant to each model in three ways and built 15 small frog games.
 | Haiku 5.5, 3 games each | 2.44 | 2.11 | 2.44 |
 | Opus 5.6, 2 games each | 2.17 | 2.83 | 3.17 |
 
+**All six Opus games**
+
+![Six Opus frog games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](assets/frog-opus.png)
+
+**All nine Haiku games**
+
+![Nine Haiku frog games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](assets/frog-haiku.png)
+
+Every screenshot was taken at the same moment, during a jump right after the start.
+
 - **Requirements:** every group scored nearly full marks, so both models understood this rant without help.
 - **Cost:** on Opus, translating and building with xQcite cost about 60% more than using the raw rant, at API prices.
 - **Sample:** this was one rant and one player, who owns the project. The difference could be chance.

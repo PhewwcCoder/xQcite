@@ -24,6 +24,8 @@
 | 5 | Cleanup | 11 | 3 | 2 | 3 | 483 ms |
 | 6 | xQcite | 11 | 4 | 3 | 3 | 583 ms |
 
+![Six Opus frog games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](../../../assets/frog-opus.png)
+
 **By the rule written beforehand, the result is mixed.** xQcite had the best rating, but it needed a checklist lead of at least 1 point. Every game got full marks, so no group could lead.
 
 ## Both rounds together
