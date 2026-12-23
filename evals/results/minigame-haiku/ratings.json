@@ -1,0 +1,14 @@
+{
+  "note": "Rated by the project owner before key.json was opened. Scale 1 to 5. Notes are word for word.",
+  "games": {
+    "1": { "jump": 2, "looks": 2, "fun": 1, "note": "after missing jump, no point deduction" },
+    "2": { "jump": 3, "looks": 3, "fun": 2, "note": "the goal isnt clear" },
+    "3": { "jump": 3, "looks": 2, "fun": 2, "note": "collision and the obstackles weirdly positioned" },
+    "4": { "jump": 3, "looks": 3, "fun": 2 },
+    "5": { "jump": 4, "looks": 4, "fun": 3 },
+    "6": { "jump": 2, "looks": 3, "fun": 2 },
+    "7": { "jump": 2, "looks": 3, "fun": 1 },
+    "8": { "jump": 3, "looks": 2, "fun": 2 },
+    "9": { "jump": 1, "looks": 2, "fun": 1 }
+  }
+}
