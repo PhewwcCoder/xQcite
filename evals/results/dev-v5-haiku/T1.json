@@ -1,0 +1,15 @@
+{
+  "id": "T1",
+  "model": "claude-haiku-5-5",
+  "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.",
+  "expected": "Movement plus exactly two slow enemies. Bosses stay excluded.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nGet player movement right, and add two slow enemies for testing dodging, with no bosses.\n\nDO\n[R1] Get player movement right (player movement, controls). << \"Just get movement right\"\n[R2] Add exactly two slow enemies to test dodging. << \"put two slow enemies in so I can test dodging\"\n\nKEEP\n[K1] Do not add any bosses. << \"Still no bosses\"\n\nCHANGED\n\"Skip enemies today.\" -> R2\n\nCHECK\n[V1] Start the game and count the enemies: there should be exactly two, and both should move slowly. (R2)\n[V2] Only the player's movement changes; no boss appears in any level. (K1)\n\nUNCLEAR\n[Q1] Where is the game project? It is not in the current folder.\n[Q2] What is wrong with the movement now? \"Right\" needs a concrete target, such as speed, jump or turning.\n```\n\nCheck: PASS, 0 errors, 1 warning. The warning is that the \"Actually\" sentence isn't quoted on its own. That sentence is the one that replaces \"Skip enemies today,\" so it's covered by R2 and CHANGED.\n\n**New words:**\n- **Boss:** a large, tough enemy, usually at the end of a level.\n- **Dodging:** testing whether the player can avoid enemy attacks by moving out of the way.\n\nBecause the rant didn't say which tools to use, I didn't add any defaults.\n\nI need two answers before this can run:\n1. Where is the game project?\n2. What is wrong with the movement now: speed, jumping, turning, or something else?\n\nDo you want me to run this once those are answered, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Not covered, possible limit or change: \"...Just get movement right. Actually put two slow enemies in so...\"\n\n=== CLEAN PROMPT ===\nGoal: Get player movement right, and add two slow enemies for testing dodging, with no bosses.\n\nBuild:\n1. Get player movement right (player movement, controls).\n2. Add exactly two slow enemies to test dodging.\n\nKeep, avoid or leave for later:\n- Do not add any bosses.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Start the game and count the enemies: there should be exactly two, and both should move slowly.\n- Only the player's movement changes; no boss appears in any level.\n\nStill unclear:\n- Where is the game project? It is not in the current folder.\n- What is wrong with the movement now? \"Right\" needs a concrete target, such as speed, jump or turning."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 12,
+  "costUsd": 0.005291789999999999,
+  "outputTokens": 2399
+}

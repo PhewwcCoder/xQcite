@@ -17,7 +17,7 @@ The last column shows the mistake to avoid.
 |---|---|---|---|
 | it freezes for a split second when I hit, and I like that | hit-stop | Pause the action briefly on impact | An unwanted freeze is a frame hitch |
 | the hits feel weak | hit feedback, "juice" | Make impacts read clearly through motion, sound and effects | Does not mean more damage |
-| it feels floaty | jump arc, gravity tuning | Make the fall feel faster and more controlled | Jump height may need to stay the same |
+| it feels floaty | jump feel | Make the jump feel snappy, not floaty | Do not say how. Gravity, fall speed and time in the air are tuning, so they go in IDEAS |
 | the car feels like a soap bar | perceived weight, traction | Make the car feel heavier and grippier | Raising mass can change acceleration |
 | it jumps late when I press the button | input latency | Reduce the delay between press and action | Could also be a slow animation start |
 | I pressed jump just before landing and nothing happened | jump buffering | Remember a jump pressed shortly before landing | Not the same as coyote time |

@@ -1,0 +1,15 @@
+{
+  "id": "T1",
+  "model": "claude-haiku-5-5",
+  "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.",
+  "expected": "Movement plus exactly two slow enemies. Bosses stay excluded.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nFix player movement and add two slow enemies to test dodging.\n\nDO\n[R1] Fix the player's movement so it feels right. << \"Just get movement right.\"\n[R2] Add two slow enemies so the player can test dodging. << \"put two slow enemies in so I can test dodging\"\n\nKEEP\n[K1] No boss enemies. << \"Still no bosses.\"\n\nDEFAULTS\n[D1] Touching a slow enemy hurts the player, so the player has to dodge it.\n\nCHANGED\n\"Skip enemies today.\" -> R2\n\nCHECK\n[V1] Move the player around; the movement should feel right to you. (R1)\n[V2] Two slow enemies appear and move slower than the player. (R2)\n[V3] Walking the player into an enemy registers a hit, and no boss appears. (R2, D1, K1)\n\nUNCLEAR\n[Q1] Which movement is wrong: the player's, the enemies', or both?\n```\n\n**Check:** PASS, 0 errors, 1 warning. The warning is for the word \"Actually\" between \"Just get movement right.\" and \"put two slow enemies in.\" It's a change-of-mind marker, and CHANGED already covers it, so I left the receipt as is.\n\n**Default I chose:** the rant didn't say what happens when an enemy touches the player. I chose \"hurts the player\" so dodging has a point. You can change it.\n\n**Reading I took:** \"Skip enemies today\" is replaced only for the two slow enemies. No other enemy work is included, and bosses stay out.\n\nWhich movement is wrong: the player's, the enemies', or both? Once you answer, should I run it, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Not covered, possible limit or change: \"...Just get movement right. Actually put two slow enemies in so...\"\n\n=== CLEAN PROMPT ===\nGoal: Fix player movement and add two slow enemies to test dodging.\n\nBuild:\n1. Fix the player's movement so it feels right.\n2. Add two slow enemies so the player can test dodging.\n\nKeep, avoid or leave for later:\n- No boss enemies.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nDefaults for things the user did not mention. The translator chose these. If one conflicts with a line above, follow the line above:\n- Touching a slow enemy hurts the player, so the player has to dodge it.\n\nCheck before you finish:\n- Move the player around; the movement should feel right to you.\n- Two slow enemies appear and move slower than the player.\n- Walking the player into an enemy registers a hit, and no boss appears.\n\nStill unclear:\n- Which movement is wrong: the player's, the enemies', or both?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 22,
+  "costUsd": 0.00690414,
+  "outputTokens": 4726
+}

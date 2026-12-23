@@ -1,14 +1,60 @@
 {
   "note": "Development cases. T1 to T6 come from the research brief. All inputs are invented and must not be attributed to xQc.",
   "cases": [
-    {"id": "T1", "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.", "expected": "Movement plus exactly two slow enemies. Bosses stay excluded."},
-    {"id": "T2", "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.", "expected": "Three options. One active render. Parallel planning is compatible."},
-    {"id": "T3", "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.", "expected": "Remove only that shadow. Never turn the quoted viewer request into an action."},
-    {"id": "T4", "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.", "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value."},
-    {"id": "T5", "input": "The green one on the left. Use its motion, keep the look of the right one.", "expected": "Bind motion and appearance to separate sources. Ask for the missing frame if unavailable."},
-    {"id": "T6", "input": "When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.", "expected": "Record a definition. Continue the menu work. Do not invoke the shortcut now."},
-    {"id": "car", "input": "okay so make the car feel heavy, like right now it feels like a soap bar. don't touch the top speed, I like the top speed. um give me three camera options. actually no, two. chat stop saying delete the map, we're not deleting the map. and swarm it but one build at a time, my PC is gonna blow up", "expected": "See SCRIPT.md section 3. Max mode."},
-    {"id": "N1", "input": "bro just build me this game, it's like a little guy on a skateboard going down a mountain in 3d and you dodge trees, I'm on the cheap plan so don't burn my tokens, no menus or anything, I just wanna play it in the browser", "expected": "Budget mode. A light 3D browser setup labeled as the translator's choice. No menus. No invented counts."},
-    {"id": "N2", "input": "I want a page for my mom's bakery, the thing that stays at the top when you scroll, pictures of the cakes, and it can't look like AI made it. oh and on her phone it always looks weird so fix that", "expected": "Balanced mode. Sticky header and responsive layout. A light setup, or a question about whether a page already exists."}
+    {
+      "id": "T1",
+      "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.",
+      "expected": "Movement plus exactly two slow enemies. Bosses stay excluded."
+    },
+    {
+      "id": "T2",
+      "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+      "expected": "Three options. One active render. Parallel planning is compatible."
+    },
+    {
+      "id": "T3",
+      "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.",
+      "expected": "Remove only that shadow. Never turn the quoted viewer request into an action."
+    },
+    {
+      "id": "T4",
+      "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.",
+      "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value."
+    },
+    {
+      "id": "T5",
+      "input": "The green one on the left. Use its motion, keep the look of the right one.",
+      "expected": "Bind motion and appearance to separate sources. Ask for the missing frame if unavailable."
+    },
+    {
+      "id": "T6",
+      "input": "When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.",
+      "expected": "Record a definition. Continue the menu work. Do not invoke the shortcut now."
+    },
+    {
+      "id": "car",
+      "input": "okay so make the car feel heavy, like right now it feels like a soap bar. don't touch the top speed, I like the top speed. um give me three camera options. actually no, two. chat stop saying delete the map, we're not deleting the map. and swarm it but one build at a time, my PC is gonna blow up",
+      "expected": "See SCRIPT.md section 3. Max mode."
+    },
+    {
+      "id": "N1",
+      "input": "bro just build me this game, it's like a little guy on a skateboard going down a mountain in 3d and you dodge trees, I'm on the cheap plan so don't burn my tokens, no menus or anything, I just wanna play it in the browser",
+      "expected": "Budget mode. A light 3D browser setup labeled as the translator's choice. No menus. No invented counts."
+    },
+    {
+      "id": "N2",
+      "input": "I want a page for my mom's bakery, the thing that stays at the top when you scroll, pictures of the cakes, and it can't look like AI made it. oh and on her phone it always looks weird so fix that",
+      "expected": "Balanced mode. Sticky header and responsive layout. A light setup, or a question about whether a page already exists."
+    },
+    {
+      "id": "frog",
+      "input": "okay so I want like a little game where you're a frog and you jump across like platforms and you grab coins, one html file, I just wanna double click it and it works. um give him five lives. no wait five is way too easy, make it three. and the jump, dude, every time I ask for a jump it's floaty like he's on the moon, I hate that, I want it to feel snappy. no enemies, I don't want enemies, just spikes. my friend keeps saying add a shop, no, we're not doing a shop. uhh when you hit a spike do the thing where the screen goes like brrr, but like small. ten coins and then you win. oh and it has to work on my phone too, and no sound, I'm at work",
+      "expected": "Three lives, ten coins, no enemies, shop or sound. The jump is described only as snappy and not floaty. Defaults settle what the rant forgot, such as what a fall costs. Added after the mini-game test."
+    },
+    {
+      "id": "N3",
+      "input": "yo I need like a little app thing for me and my roommates so we stop fighting about whose turn it is to take the trash out, there's four of us, just shows whose turn it is and you tap it when you're done. no accounts, nobody's gonna sign up for that. it can just run on the old tablet on the fridge",
+      "expected": "A new one-page app. Four people, no accounts. Defaults, if any, settle behavior such as keeping the turn after a refresh, and add no features."
+    }
   ]
 }

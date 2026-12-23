@@ -1,6 +1,6 @@
 # Card: screens and websites
 
-Use for pages, apps, dashboards and menus. This card can improve wording, CHECK lines and IDEAS. It cannot add requirements.
+Use for pages, apps, dashboards and menus. This card can improve wording, DEFAULTS, CHECK lines and IDEAS. It cannot add requirements.
 
 **Make vague design words specific**
 
@@ -15,6 +15,11 @@ Use for pages, apps, dashboards and menus. This card can improve wording, CHECK 
 If they only complain, record feedback. Do not turn it into permission to redesign the page.
 
 **Protect the page.** Keep the wording, features, data and brand unless the user wants them changed.
+
+**Often forgotten in a new page or app.** Settle these in DEFAULTS if the rant does not:
+- What is shown when there is nothing yet, or when something fails.
+- Whether what they enter is still there after a refresh.
+- What stands in for text, prices or pictures they have not supplied. Mark it clearly as a placeholder and never invent facts.
 
 **Useful checks**
 - Try it at phone and desktop widths.

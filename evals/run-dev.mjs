@@ -27,6 +27,10 @@ const parse = (line) => {
 const redact = (s) => s.replaceAll(userInfo().username, "user");
 const asText = (c) => (typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(""));
 
+// Plan safety: start nothing new near the plan limit or once extra usage would pay for it.
+let stopped = false;
+let planUsed = 0;
+
 function run(c) {
   return new Promise((done) => {
     const cwd = mkdtempSync(join(tmpdir(), "xqcite-run-"));
@@ -45,6 +49,11 @@ function run(c) {
     p.on("close", () => {
       clearTimeout(timer);
       const events = out.split("\n").flatMap(parse);
+      for (const info of events.map((e) => e.rate_limit_info).filter(Boolean)) {
+        const used = Math.max(0, ...Object.values(info.unifiedWindows ?? {}).map((w) => w.utilization ?? 0));
+        planUsed = Math.max(planUsed, used);
+        if (info.isUsingOverage || info.status === "rejected" || used >= 0.85) stopped = true;
+      }
       const result = events.find((e) => e.type === "result") ?? {};
       const blocks = (type) => events.filter((e) => e.type === type).flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
       const calls = blocks("assistant").filter((b) => b.type === "tool_use");
@@ -67,10 +76,11 @@ function run(c) {
 
 const todo = cases.filter((c) => !only.length || only.includes(c.id));
 const all = [];
-for (let i = 0; i < todo.length; i += 3) all.push(...(await Promise.all(todo.slice(i, i + 3).map(run))));
+for (let i = 0; i < todo.length && !stopped; i += 3) all.push(...(await Promise.all(todo.slice(i, i + 3).map(run))));
 for (const r of all) {
   writeFileSync(new URL(`${r.id}.json`, outDir), redact(JSON.stringify(r, null, 2)) + "\n");
   const checks = r.checks.map((c) => c.split("\n").slice(0, 2).join(" / ")).join(" -> ") || "NONE";
   console.log(`${r.id.padEnd(4)} ${r.seconds}s $${r.costUsd?.toFixed(4)} ${r.outputTokens} tokens | ${checks} | read: ${r.reads.join(", ") || "none"}${r.error ? ` | ERROR ${r.error}` : ""}`);
 }
+console.log(`Plan ${Math.round(planUsed * 100)}% used${stopped ? ", stopped early" : ""}`);
 console.log(`Total $${all.reduce((a, r) => a + (r.costUsd ?? 0), 0).toFixed(4)}`);

@@ -111,7 +111,7 @@ xQcite picks a mode from what you say. It never guesses how much money you have.
 | **balanced** | Nothing about effort or cost | Work with normal care |
 | **max** | "swarm it", "get everyone on this" | Use subagents and a separate reviewer |
 
-Your own limits always win. For a brand-new project, xQcite also suggests a light set of tools and marks it as its own choice, not yours.
+Your own limits always win. For a brand-new project, xQcite also suggests a light set of tools and settles up to three things you forgot to mention, such as what happens when you fall. It marks these as its own choices, and you can change any of them.
 
 ## How it works
 
@@ -126,32 +126,36 @@ The model does the understanding. A small [script](skills/xqcite/scripts/check.m
 - Every quote must appear in your rant.
 - Numbers that you never said are rejected.
 - Limits that look forgotten are flagged, along with words that no requirement used.
+- Tuning words you never said, such as "gravity" or "hang time", are flagged.
 
 The clean prompt is made from the checked receipt, so the two always match. The script runs on your computer and makes no network requests. It reads your local Claude Code session file to confirm that the rant it checks is the one you typed.
 
 ## Does it work?
 
-**It keeps your requirements well, but in our first comparison it did not lead to better games.**
+**It keeps your requirements well. Whether it leads to better results is still open:** it made no difference on Haiku and got the best ratings on Opus, in a small test.
 
 ### Mini-game test
 
-We gave Haiku 5.5 the same rant in three ways and built nine small frog games. They were scored and played without knowing which was which.
+We gave the same rant to each model in three ways and built 15 small frog games. They were scored and played without knowing which was which.
 
-| Average of 3 games | Raw rant | One-line cleanup | xQcite |
+| Average player rating, 1 to 5 | Raw rant | One-line cleanup | xQcite |
 |---|---|---|---|
-| Checklist, out of 11 | 10.67 | 10.67 | 11.00 |
-| Player rating, 1 to 5 | 2.44 | 2.11 | 2.44 |
-| Extra time to translate | none | 4 s | 33 s |
+| Haiku 5.5, 3 games each | 2.44 | 2.11 | 2.44 |
+| Opus 5.6, 2 games each | 2.17 | 2.83 | 3.17 |
 
-Haiku understood this rant without help. This was one rant, three games per group and one player, so it does not settle the question. Longer and more confusing rants are still untested. [See every score](evals/results/minigame-haiku/README.md).
+- **Requirements:** every group scored nearly full marks, so both models understood this rant without help.
+- **Cost:** on Opus, translating and building with xQcite cost about 60% more than using the raw rant, at API prices.
+- **Sample:** this was one rant and one player, who owns the project. The difference could be chance.
+
+These games were made with version 0.1.0. What we learned led to 0.2.0, which has not been tested on games yet. See every score for [Haiku](evals/results/minigame-haiku/README.md) and [Opus](evals/results/minigame-opus/README.md).
 
 ### Translation practice runs
 
-| Final practice round, 23 December 2026 | Haiku 5.5 | Opus 5.6 |
+| Practice with 0.2.0, 23 December 2026 | Haiku 5.5 | Opus 5.6 |
 |---|---|---|
-| Translations | 15 | 3 |
-| Lost requirements, wrong counts or early starts | 0 | 0 |
-| Cost per translation at API prices | about $0.006 | about $0.19 |
+| Translations | 54 | 3 |
+| Lost requirements, wrong counts or early starts found | 0 | 0 |
+| Cost per translation at API prices | about $0.008 | about $0.19 |
 
 Earlier rounds did fail, and the skill was changed to fix them. The assistant that wrote the skill also judged these runs, so treat them as a sign that it works, not as proof. The [results log](evals/results/README.md) has every failure and raw output.
 
@@ -165,7 +169,9 @@ Earlier rounds did fail, and the skill was changed to fix them. The assistant th
 
 - [x] Study real stream prompts and earlier tools ([findings](docs/evidence.md))
 - [x] Skill, checker, modes and developer word list
-- [x] First mini-game test: no clear advantage ([results](evals/results/minigame-haiku/README.md))
+- [x] Mini-game tests on [Haiku](evals/results/minigame-haiku/README.md) and [Opus](evals/results/minigame-opus/README.md): no clear advantage yet
+- [x] Version 0.2.0: settles forgotten details and flags invented tuning
+- [ ] Mini-game test of 0.2.0 with a new rant
 - [ ] Comparison on longer, more confusing rants
 - [ ] Interactive demo page
 - [ ] Testing in Codex, macOS and Linux

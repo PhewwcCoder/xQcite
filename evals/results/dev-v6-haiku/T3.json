@@ -1,0 +1,15 @@
+{
+  "id": "T3",
+  "model": "claude-haiku-5-5",
+  "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.",
+  "expected": "Remove only that shadow. Never turn the quoted viewer request into an action.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nRemove the shadow under the menu and change nothing else.\n\nDO\n[R1] Remove the shadow under the menu. << \"the shadow under the menu\"\n\nKEEP\n[K1] Change nothing else. << \"The only thing I want gone is\"\n[K2] Do not wipe or reset the project. << \"stop telling me to wipe the project\"\n\nCHECK\n[V1] Open the page. The menu has no shadow beneath it, and the rest of the page looks the same. (R1, K1)\n[V2] The project files are still there, nothing was wiped or reset. (K2)\n\nIGNORED\nLive chat's suggestion to wipe the project. << \"Chat, stop telling me to wipe the project\"\n\nUNCLEAR\n[Q1] Where is the project, and which file holds the menu? Its shadow may be CSS or an image, so I need the file to remove it.\n```\n\nCheck: PASS, 0 errors, 0 warnings. The quotes match your rant.\n\nI read \"Chat\" as your live viewers, so their wipe suggestion is ignored and the project is kept.\n\n**New word:** \"shadow\" here means a drop shadow, the blurred darkening CSS adds with `box-shadow`.\n\nI haven't touched any files. Where is the project, and which file has the menu? Once I know that, should I run it, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Remove the shadow under the menu and change nothing else.\n\nBuild:\n1. Remove the shadow under the menu.\n\nKeep, avoid or leave for later:\n- Change nothing else.\n- Do not wipe or reset the project.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Open the page. The menu has no shadow beneath it, and the rest of the page looks the same.\n- The project files are still there, nothing was wiped or reset.\n\nStill unclear:\n- Where is the project, and which file holds the menu? Its shadow may be CSS or an image, so I need the file to remove it."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 15,
+  "costUsd": 0.0058981,
+  "outputTokens": 3199
+}

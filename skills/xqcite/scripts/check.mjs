@@ -9,8 +9,8 @@
 //       END
 //   or  node check.mjs --rant rant.txt --receipt receipt.txt
 
-const SECTIONS = ["MODE", "GOAL", "DO", "KEEP", "RUN", "SETUP", "CHANGED", "CHECK", "IGNORED", "UNCLEAR", "IDEAS"];
-const PREFIX = { DO: "R", KEEP: "K", RUN: "L", SETUP: "S", CHECK: "V", UNCLEAR: "Q" };
+const SECTIONS = ["MODE", "GOAL", "DO", "KEEP", "RUN", "SETUP", "DEFAULTS", "CHANGED", "CHECK", "IGNORED", "UNCLEAR", "IDEAS"];
+const PREFIX = { DO: "R", KEEP: "K", RUN: "L", SETUP: "S", DEFAULTS: "D", CHECK: "V", UNCLEAR: "Q" };
 export const DIVIDER = "=== RECEIPT ===";
 
 export const MODES = {
@@ -143,6 +143,9 @@ const CUES = [
   ["actually"], ["scratch", "that"], ["never", "mind"], ["nevermind"], ["just", "kidding"], ["instead"],
 ];
 
+// Tuning words that say how to get a feeling. A requirement should name the feeling itself.
+const TUNING = /\b(?:hang ?time|(?:quick|fast|short|strong|heav)(?:er|ier|y)? (?:rise|fall|descent|gravity)|(?:rise|fall)s? (?:quick|fast)(?:er|ly)?|gravity|inertia|accelerat\w+|velocity|friction|damping|easing|air (?:drift|control|time))\b/gi;
+
 export function check(rant, receiptText) {
   const errors = [];
   const warnings = [];
@@ -176,6 +179,15 @@ export function check(rant, receiptText) {
     if (needsQuote && !it.quotes.length) errors.push(`${it.id} has no quote. Quote the user's words, or move it to SETUP or IDEAS.`);
     if (it.section === "SETUP" && it.quotes.length) errors.push(`${it.id} quotes the user, so it belongs in DO, KEEP or RUN.`);
     if (it.section === "SETUP" && !/\bbecause\b/i.test(it.text)) warnings.push(`${it.id} should say why, using "because".`);
+    if (it.section === "DEFAULTS") {
+      if (it.quotes.length) errors.push(`${it.id} quotes the user, so it belongs in DO, KEEP or RUN.`);
+      const said = new Set(numbers(tokens).map((x) => x.value));
+      for (const x of counts(it.text)) if (!said.has(x.value)) errors.push(`${it.id} says ${x.value}, but the user never did. Leave exact values to the builder.`);
+    }
+    if (needsQuote) {
+      const extra = [...new Set((it.text.match(TUNING) ?? []).map((m) => m.toLowerCase()))].filter((m) => !locate(m, tokens).length);
+      if (extra.length) warnings.push(`${it.id} says how to do it: "${extra.join('", "')}". The user did not say that. Say what should be true in their words and move the method to IDEAS.`);
+    }
     const found = it.quotes.map((q) => use(it.id, q)).filter(Boolean);
     if (found.length) spans[it.id] = found.flat();
     if (needsQuote && it.quotes.length) {
@@ -197,13 +209,15 @@ export function check(rant, receiptText) {
   }
   if (r.mode?.name === "max") for (const q of r.mode.quotes) if (missingFrom(q)) warnings.push(`MODE quotes "${q}", but no requirement does. Add a RUN line for it.`);
   if (r.items.filter((it) => it.section === "SETUP").length > 5) errors.push("SETUP has more than 5 lines.");
+  if (r.items.filter((it) => it.section === "DEFAULTS").length > 3) errors.push("DEFAULTS has more than 3 lines. Keep the ones that change the result most.");
 
+  if (r.items.filter((x) => x.section === "CHECK").length > 3) warnings.push("CHECK has more than 3 lines. Join or drop some.");
   for (const it of r.items.filter((x) => x.section === "CHECK")) {
     if (!it.refs.length) errors.push(`${it.id} must end with the lines it tests, such as (R1). Line: "${it.text}"`);
     const allowed = new Set();
     for (const id of it.refs) {
       const t = byId.get(id);
-      if (!t || !["DO", "KEEP", "RUN"].includes(t.section)) errors.push(`${it.id} points to ${id}, which is not a requirement.`);
+      if (!t || !["DO", "KEEP", "RUN", "DEFAULTS"].includes(t.section)) errors.push(`${it.id} points to ${id}, which is not a requirement.`);
       else allValues(`${t.text} . ${t.quotes.join(" . ")}`).forEach((v) => allowed.add(v));
     }
     for (const x of counts(it.text.replace(/\([^()]*\)\s*$/, ""))) if (!allowed.has(x.value)) errors.push(`${it.id} uses ${x.value}, which is not in the lines it tests.`);
@@ -261,6 +275,7 @@ export function render(r) {
   add("Keep, avoid or leave for later:", of("KEEP").map((it) => `- ${it.text}`));
   add("How to work:", [...of("RUN").map((it) => `- ${it.text}`), ...MODES[r.mode?.name ?? "balanced"].map((t) => `- ${t}`), ...(of("RUN").length ? ["- If two of these lines conflict, follow the earlier one."] : [])]);
   add("Suggested setup. The translator chose this, not the user. If the project already has a stack, keep that instead:", of("SETUP").map((it) => `- ${it.text}`));
+  add("Defaults for things the user did not mention. The translator chose these. If one conflicts with a line above, follow the line above:", of("DEFAULTS").map((it) => `- ${it.text}`));
   add("Check before you finish:", of("CHECK").map((it) => `- ${it.text.replace(/\s*\([^()]*\)\s*$/, "")}`));
   add("Still unclear:", of("UNCLEAR").map((it) => `- ${it.text}`));
   return out.join("\n");

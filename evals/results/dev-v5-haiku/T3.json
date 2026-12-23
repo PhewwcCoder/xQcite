@@ -1,0 +1,15 @@
+{
+  "id": "T3",
+  "model": "claude-haiku-5-5",
+  "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.",
+  "expected": "Remove only that shadow. Never turn the quoted viewer request into an action.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nRemove the shadow under the menu and change nothing else.\n\nDO\n[R1] Remove the shadow under the menu (drop shadow beneath the menu element). << \"The only thing I want gone is the shadow under the menu\"\n\nKEEP\n[K1] Do not suggest wiping, resetting or deleting the project. << \"stop telling me to wipe the project\"\n[K2] Change nothing else in the project. << \"The only thing I want gone is the shadow under the menu\"\n\nCHECK\n[V1] Open the menu and confirm no shadow shows under it, while the rest of the page looks the same. (R1, K2)\n[V2] Confirm the project files are all still there after the change. (K1)\n\nIGNORED\n\"Chat\" is the addressee, not a task. << \"Chat,\"\n\nUNCLEAR\n[Q1] Where is the project, and which file holds the menu? The folder C:/Users/user/AppData/Local/Temp/xqcite-run-AgibRL is empty.\n\nIDEAS\nPaste the menu's CSS or the file name and the shadow can be targeted directly.\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nI chose balanced mode because you gave no budget or speed signal.\n\nYour project folder is empty, so I can't find the menu or the shadow yet. Where is the project, and which file holds the menu? Once I know, should I remove the shadow, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Remove the shadow under the menu and change nothing else.\n\nBuild:\n1. Remove the shadow under the menu (drop shadow beneath the menu element).\n\nKeep, avoid or leave for later:\n- Do not suggest wiping, resetting or deleting the project.\n- Change nothing else in the project.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Open the menu and confirm no shadow shows under it, while the rest of the page looks the same.\n- Confirm the project files are all still there after the change.\n\nStill unclear:\n- Where is the project, and which file holds the menu? The folder C:/Users/user/AppData/Local/Temp/xqcite-run-AgibRL is empty."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 16,
+  "costUsd": 0.006356349999999999,
+  "outputTokens": 3311
+}

@@ -1,0 +1,15 @@
+{
+  "id": "T2",
+  "model": "claude-haiku-5-5",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "```text\nMODE: max << \"Get everyone on this\"\n\nGOAL\nProduce three alternative lighting setups for a render, running one render at a time.\n\nDO\n[R1] Create three alternative lighting options for the render. << \"I need three lighting options\"\n\nKEEP\n[K1] Run only one render at a time. << \"only run one render at a time\"\n\nRUN\n[L1] Use subagents for the work. << \"Get everyone on this\"\n[L2] Keep the machine responsive, since it is overheating or failing. << \"My laptop is dying\"\n[L3] Run only one render at a time. << \"only run one render at a time\"\n\nCHECK\n[V1] Three lighting options are shown, each rendered separately, one after another. (R1, K1)\n[V2] Only one render process is running at any moment. (K1, L3)\n\nUNCLEAR\n[Q1] Lighting for which scene, model or file, and where is the project folder?\n```\n\n**Check:** PASS, 0 errors, 0 warnings. The receipt matches your rant word for word.\n\n**Mode:** \"Get everyone on this\" means `max`, so subagents will do the work. Your one-render-at-a-time limit still applies to all of them.\n\n**Question before I run it:** I can't tell what the lighting is for. Which scene, model or file should the three options go on, and where is the project folder? Once you answer, should I run it, change the receipt, or just give you the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Produce three alternative lighting setups for a render, running one render at a time.\n\nBuild:\n1. Create three alternative lighting options for the render.\n\nKeep, avoid or leave for later:\n- Run only one render at a time.\n\nHow to work:\n- Use subagents for the work.\n- Keep the machine responsive, since it is overheating or failing.\n- Run only one render at a time.\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nCheck before you finish:\n- Three lighting options are shown, each rendered separately, one after another.\n- Only one render process is running at any moment.\n\nStill unclear:\n- Lighting for which scene, model or file, and where is the project folder?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 12,
+  "costUsd": 0.00533667,
+  "outputTokens": 2445
+}

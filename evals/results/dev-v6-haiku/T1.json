@@ -1,0 +1,15 @@
+{
+  "id": "T1",
+  "model": "claude-haiku-5-5",
+  "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.",
+  "expected": "Movement plus exactly two slow enemies. Bosses stay excluded.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nGet player movement right, and add two slow enemies so dodging can be tested, with no bosses.\n\nDO\n[R1] Get player movement right. << \"Just get movement right.\"\n[R2] Add two slow enemies for testing dodging. << \"put two slow enemies in so I can test dodging\"\n\nKEEP\n[K1] Do not add any bosses. << \"Still no bosses.\"\n\nDEFAULTS\n[D1] The enemies move slower than the player, so the player can dodge them.\n\nCHANGED\n\"Skip enemies today.\" -> R2\n\nCHECK\n[V1] Move the player with the controls and confirm the movement feels right. (R1)\n[V2] Two slow enemies appear, and the player can dodge them by moving around them. (R2, D1)\n[V3] No boss appears anywhere in the game. (K1)\n\nUNCLEAR\n[Q1] Where is the game project? I could not find it from this folder.\n```\n\n**Check:** PASS, 0 errors. One warning: the words \"Actually put...\" are a change of mind. That change is already recorded in CHANGED, so I left the warning as is.\n\nI chose D1 (enemies slower than the player) because you said \"slow\" and wanted to test dodging. Change it if you meant something else.\n\nI need the project location before I can build anything. Should I run this on the game project, change the receipt, or just copy the clean prompt? Tell me the folder and I'll run it.",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Not covered, possible limit or change: \"...Just get movement right. Actually put two slow enemies in so...\"\n\n=== CLEAN PROMPT ===\nGoal: Get player movement right, and add two slow enemies so dodging can be tested, with no bosses.\n\nBuild:\n1. Get player movement right.\n2. Add two slow enemies for testing dodging.\n\nKeep, avoid or leave for later:\n- Do not add any bosses.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nDefaults for things the user did not mention. The translator chose these. If one conflicts with a line above, follow the line above:\n- The enemies move slower than the player, so the player can dodge them.\n\nCheck before you finish:\n- Move the player with the controls and confirm the movement feels right.\n- Two slow enemies appear, and the player can dodge them by moving around them.\n- No boss appears anywhere in the game.\n\nStill unclear:\n- Where is the game project? I could not find it from this folder."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 15,
+  "costUsd": 0.00571638,
+  "outputTokens": 2981
+}

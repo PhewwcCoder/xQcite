@@ -108,6 +108,34 @@ test("setup lines are labeled as the translator's choice", () => {
   warns(check(rant, base + "[S1] Use Three.js."), /should say why/);
 });
 
+test("defaults are labeled as the translator's choice", () => {
+  const rant = "make me a frog game with three lives";
+  const base = 'GOAL\nA frog game.\nDO\n[R1] Make a frog game with three lives. << "make me a frog game with three lives"\nDEFAULTS\n';
+  const ok = check(rant, base + "[D1] Falling off costs one of the three lives.\nCHECK\n[V1] Fall off: a life is lost. (D1)");
+  assert.deepEqual([ok.errors, ok.warnings], [[], []]);
+  assert.match(render(ok.receipt), /did not mention[\s\S]*Falling off costs/);
+  assert.doesNotMatch(render(ok.receipt), /\[D1\]|\(D1\)/);
+  fails(check(rant, base + '[D1] Three lives. << "three lives"'), /D1 quotes the user/);
+  fails(check(rant, base + "[D1] Add 12 levels."), /D1 says 12, but the user never did/);
+  fails(check(rant, base + "[D1] a\n[D2] b\n[D3] c\n[D4] d"), /DEFAULTS has more than 3/);
+});
+
+test("invented tuning is reported", () => {
+  const rant = "the jump is floaty, I want it snappy";
+  const rec = (s) => `GOAL\nx\nDO\n[R1] ${s} << "the jump is floaty, I want it snappy"`;
+  // Wording from the Haiku mini-game prompts.
+  warns(check(rant, rec("Jump feels snappy: short hang time, quick fall, no floaty arc.")), /R1 says how[\s\S]*hang time/);
+  warns(check(rant, rec("Make jumps snappy: quick rise, quick fall.")), /quick rise/);
+  warns(check(rant, rec("Make the jump feel snappy, not floaty (low hang time).")), /hang time/);
+  assert.deepEqual(check(rant, rec("Make the jump feel snappy, not floaty (jump feel).")).warnings, []);
+  assert.deepEqual(check("turn the gravity down", 'GOAL\nx\nDO\n[R1] Lower the gravity. << "turn the gravity down"').warnings, []);
+});
+
+test("too many checks are reported", () => {
+  const more = ["3", "4"].map((n) => `[V${n}] The map is still there. (K2)\n`).join("");
+  warns(swap("\nIGNORED", `${more}\nIGNORED`), /CHECK has more than 3/);
+});
+
 test("the clean prompt leaves out quotes, ignored lines and ideas", () => {
   const out = render(check(RANT, GOOD).receipt);
   for (const s of ["soap bar", "<<", "delete the map", "suspension", "three", "[R1]", "(R1"]) assert.ok(!out.includes(s), s);

@@ -90,6 +90,8 @@ These were added in stage 2. `skills/xqcite/SKILL.md` is now the source of truth
 
 **SETUP** suggests a stack for a new project, with a reason for each choice. It is labeled as the translator's choice in the clean prompt, and an existing project's stack wins. Choose concrete tools instead of roles such as "act as a 3D engine developer".
 
+**DEFAULTS**, added in 0.2.0, settles up to three things the user forgot in something new, such as what a fall costs. It is labeled as the translator's choice, adds no features, and gives way to anything the user said.
+
 ## 4. Translation rules
 
 **Later decisions replace earlier ones, narrowly.** "Skip enemies" followed by "actually put two in" changes enemies and nothing else. Every other limit stays active. See cases 12 and 13.
@@ -126,7 +128,7 @@ Write three original cards of about 40 lines each: `game-feel`, `ui` and `testin
 2. Contribute to IDEAS.
 3. Name a relevant upstream skill, which the clean prompt can mention only if the user already has it installed.
 
-A card must never add a line to DO, KEEP or RUN.
+A card must never add a line to DO, KEEP or RUN. It may suggest a DEFAULTS line for something new.
 
 | Source | Use | License and pin (checked 23 December 2026) |
 |---|---|---|
@@ -248,7 +250,7 @@ State that this is an unofficial fan project with no endorsement from xQc. Do no
 
 **Stage 2: Working core.** Done on 23 December 2026. See `evals/results/README.md`.
 
-**Stage 3: Evaluation.** The Haiku mini-game test was run on 23 December 2026 and showed no clear advantage. See `evals/results/minigame-haiku/README.md`. The held-out comparison has not been run. Never run anything that could charge the user's card. Tell the user how many model runs you plan and the likely usage or cost, and wait for a yes. Run the mini-game test first, because it is the quickest way to learn whether this helps. Then run the comparison, apply the decision rule and give your recommendation. **Stop here for the user's decision.**
+**Stage 3: Evaluation.** The mini-game test was run on 23 December 2026 with Haiku (3 games per group) and Opus (2 per group). Both were mixed by the rule: xQcite tied on Haiku and had the best ratings on Opus. See the `minigame-haiku` and `minigame-opus` folders in `evals/results/`. The findings led to version 0.2.0. Its next game test needs a new rant, because the frog rant was used to improve it. The held-out comparison has not been run. Never run anything that could charge the user's card. Tell the user how many model runs you plan and the likely usage or cost, and wait for a yes. Run the mini-game test first, because it is the quickest way to learn whether this helps. Then run the comparison, apply the decision rule and give your recommendation. **Stop here for the user's decision.**
 
 **Stage 4: Demo and README.** A first README was published early, on 23 December 2026, at the user's request. Update it in the same commit as every change that users would notice. Build the demo after the user agrees to continue, then open the README with its clip. Check the page in a real browser at desktop and phone sizes.
 

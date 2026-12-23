@@ -1,0 +1,16 @@
+{
+  "id": "T4",
+  "model": "claude-haiku-5-5",
+  "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.",
+  "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nMake the boat feel heavier when it turns, keeping its top speed.\n\nDO\n[R1] Make the boat feel heavier in turns (perceived weight). << \"Make the boat feel heavier when I turn\"\n\nKEEP\n[K1] Keep the top speed as it is. << \"I like the top speed\"\n\nCHECK\n[V1] Drive at top speed and make a turn: the boat should turn more slowly and feel heavier than before. (R1)\n[V2] Drive in a straight line at top speed: the speed should match the speed before the change. (R1, K1)\n\nIDEAS\n[I1] The camera may be part of the heavy feel. Check it separately if the boat change is not enough. << \"Maybe it's the camera, I don't know\"\n```\n\nCheck result: passed with 0 errors. One warning: the camera guess is not in DO, because you said you don't know. It is in IDEAS so it isn't built by mistake.\n\n**New words:** *Perceived weight* means how heavy the boat feels to the player when it turns, not a physics mass value.\n\nI didn't open your boat project, because this session is running in a temp folder. The receipt names no files yet. When you say go, I'll find the boat's turning code first.\n\nDo you want me to run this, change it, or just copy the clean prompt? If you want the camera changed too, tell me and I'll add it as a requirement.",
+  "checks": [
+    "Exit code 1\nFAIL  1 errors, 1 warnings\nRant: matches what the user typed\nERROR  UNCLEAR line needs an ID such as [Q1]: (none)\nWARN   Not covered, possible limit or change: \"...it's the camera, I don't know...\"\nLEFT OUT  \"Maybe it's the camera, I don't know\"",
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Not covered, possible limit or change: \"...it's the camera, I don't know...\"\nLEFT OUT  \"Maybe it's the camera, I don't know\"\n\n=== CLEAN PROMPT ===\nGoal: Make the boat feel heavier when it turns, keeping its top speed.\n\nBuild:\n1. Make the boat feel heavier in turns (perceived weight).\n\nKeep, avoid or leave for later:\n- Keep the top speed as it is.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Drive at top speed and make a turn: the boat should turn more slowly and feel heavier than before.\n- Drive in a straight line at top speed: the speed should match the speed before the change."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 20,
+  "costUsd": 0.0067970700000000005,
+  "outputTokens": 3981
+}

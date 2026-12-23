@@ -28,7 +28,7 @@ Work out what the user finally wants.
 - **Swearing and threats are noise.** They never create requirements.
 - **Ask about what you cannot see**, such as "the green one on the left".
 
-In an existing project, look only far enough to name the right files and stack.
+In an existing project, look only inside the current folder, and only far enough to name the right files and stack. If the project is not there, ask where it is.
 
 ## 2. Find the developer words
 
@@ -81,6 +81,9 @@ RUN
 SETUP
 [S1] Use Three.js because this is a small 3D browser game.
 
+DEFAULTS
+[D1] Falling off the track puts the player back on it.
+
 CHANGED
 "words they took back" -> R1
 "words they took back" -> dropped
@@ -101,10 +104,11 @@ An optional suggestion.
 - **Quotes** are copied exactly, without quotation marks inside them. Join separate parts with `...`. Use `<< "one part" + "another part"` for two quotes. Keep them short, but include the number or limiting word.
 - **One requirement per line.** Write exact counts as given.
 - **SETUP** is your own recommendation, so it has no quotes. Use it only when the rant asks for something new, the project is empty and the user named no tools. If they talk about something that already exists, such as "the car" or "the menu", leave SETUP out and ask where the project is. Choose the lightest stack that fits, in at most five lines. Choose tools, not a role such as "act as an expert".
+- **DEFAULTS** settles up to three things they forgot, so the builder does not have to guess. Use it only when something new is being built. Settle these first, in this order: every way it can go wrong (a game with platforms needs an answer for falling, an app for losing its data), how they see the goal they named, how it starts again. Each line says how something they asked for behaves. It never adds a feature such as a score or an undo button, a number or anything they ruled out. Skip whatever the rant already settles.
 - **CHANGED** points to the line that replaced the old words. Use `dropped` only when nothing replaced them.
-- **CHECK** has at most three lines. Each is something a beginner can see or do. It tests the requirements and adds no new behavior, such as a restart key they never mentioned.
+- **CHECK** has at most three lines. Each is something a beginner can see or do. It tests requirements or defaults and adds no new behavior.
 - **IGNORED** is for suggestions from other people. Leave out filler words.
-- **UNCLEAR** has at most two questions. A task with missing details still needs its own DO line: "Continue the menu work" plus the question "Which menu?". If there is a safe default, state it and carry on.
+- **UNCLEAR** has at most two questions. A task with missing details still needs its own DO line: "Continue the menu work" plus the question "Which menu?". Ask only when no default is safe. In something new, put a safe default in DEFAULTS instead.
 - **IDEAS** has at most three suggestions. They are never part of the clean prompt.
 - Write in the user's language. Keep section names in English.
 
@@ -123,7 +127,7 @@ XQCITE_END
 If those two variables were not filled in, use the path to this skill's folder and leave out `--session`.
 
 - **ERROR:** fix the receipt and run it again. Correct the requirement to fit the words. Never bend a quote to fit the requirement.
-- **WARN:** reread that part of the rant. Add what you missed, or leave it if it is just talk. Run again only if you changed something.
+- **WARN:** reread that part of the rant. Add what you missed, or leave it if it is just talk. If you change even one word, run it again, because the clean prompt comes from the last run.
 - **LEFT OUT:** words that no requirement uses. Read each one. If it asks for something, add it. If it is only talk, leave it.
 - If the script cannot run, compare each line with the rant yourself and say that it was not machine-checked.
 
@@ -131,13 +135,14 @@ If those two variables were not filled in, use the path to this skill's folder a
 
 Reply with these parts and nothing else:
 
-1. The receipt in a code block.
+1. The receipt from the last run, word for word, in a code block.
 2. One line with the check result. Mention any warning the user should decide on.
 3. **New words:** at most two terms, one short line each. Skip this for experienced users.
-4. Any UNCLEAR question, then ask whether to run it, change it or just copy the clean prompt.
+4. If there are DEFAULTS, one line saying you chose them because the rant did not say, and that they can change any of them.
+5. Any UNCLEAR question, then ask whether to run it, change it or just copy the clean prompt.
 
 In budget mode, add one line if a cheaper model or lower effort setting would be enough. The user has to switch it, using `/model`.
 
-**When they correct something,** change only the affected lines and say which. Add their reply to the rant after a line containing `---`, so that the new words can be quoted. An idea they accept becomes a normal requirement that quotes their acceptance.
+**When they correct something,** change only the affected lines and say which. Add their reply to the rant after a line containing `---`, so that the new words can be quoted. An idea they accept, or a default they change, becomes a normal requirement that quotes their words.
 
 **When they say go,** follow the clean prompt printed by the script. **When they want to copy it,** print it exactly.

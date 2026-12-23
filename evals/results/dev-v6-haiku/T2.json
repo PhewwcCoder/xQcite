@@ -1,0 +1,16 @@
+{
+  "id": "T2",
+  "model": "claude-haiku-5-5",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "```text\nMODE: max << \"Get everyone on this\"\n\nGOAL\nProduce three lighting options for a render.\n\nDO\n[R1] Create three lighting options for a render. << \"I need three lighting options\"\n\nRUN\n[L1] Use helpers for independent parts of the work. << \"Get everyone on this\"\n[L2] Run only one render at a time, because the laptop is failing. << \"only run one render at a time\" + \"My laptop is dying\"\n\nUNCLEAR\n[Q1] What is being lit (a 3D scene, a photo, a room, a product), and which tool renders it?\n```\n\nCheck: PASS, 0 errors, 0 warnings. Every quote matches your text.\n\n**Mode:** I chose `max` because of \"Get everyone on this\". The one-render-at-a-time limit still applies to every render.\n\n**Question:** The rant doesn't say what the lighting is for. I can't pick a tool or scene setup until you tell me. Which one is it: a 3D scene, a photo, a room, or a product? And what software do you render with?\n\nOnce you answer, I'll update the receipt. Should I run it, change it, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   MODE quotes \"Get everyone on this\", but no requirement does. Add a RUN line for it.\nLEFT OUT  \"Get everyone on this\"\n\n=== CLEAN PROMPT ===\nGoal: Produce three lighting options for a render.\n\nBuild:\n1. Create three lighting options for a render.\n\nHow to work:\n- Run only one render at a time, because the laptop is failing.\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nStill unclear:\n- What is being lit (a 3D scene, a photo, a room, a product), and which tool renders it?",
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Produce three lighting options for a render.\n\nBuild:\n1. Create three lighting options for a render.\n\nHow to work:\n- Use helpers for independent parts of the work.\n- Run only one render at a time, because the laptop is failing.\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nStill unclear:\n- What is being lit (a 3D scene, a photo, a room, a product), and which tool renders it?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 12,
+  "costUsd": 0.0058119,
+  "outputTokens": 2409
+}
