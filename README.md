@@ -115,16 +115,11 @@ Your own limits always win. For a brand-new project, xQcite also suggests a ligh
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A[Your rant] --> B[Find what you<br/>finally decided]
-    B --> C[Add the<br/>developer words]
-    C --> D[Write the receipt]
-    D --> E{Script checks<br/>every quote}
-    E -- problem --> D
-    E -- pass --> F[You review it]
-    F -- go --> G[Agent builds]
-```
+1. **Read:** work out what you finally decided, including changes of mind.
+2. **Translate:** add the developer words beside your plain ones.
+3. **Write the receipt:** link each requirement to your exact words.
+4. **Check:** a script tests the receipt, and the model fixes anything that fails.
+5. **Review:** you read it and say go, change it or copy it.
 
 The model does the understanding. A small [script](skills/xqcite/scripts/check.mjs) then checks its work:
 
