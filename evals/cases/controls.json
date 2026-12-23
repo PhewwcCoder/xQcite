@@ -1,0 +1,9 @@
+{
+  "note": "Invented clear requests. The translator should pass these through unchanged.",
+  "cases": [
+    {"id":"C1","input":"In src/player.js, change the jump key from W to Space. Leave the other key bindings unchanged."},
+    {"id":"C2","input":"Add a unit test for parsePrice that covers an empty string and a negative value. Do not change parsePrice."},
+    {"id":"C3","input":"Rename the Settings page heading from \"Options\" to \"Settings\"."},
+    {"id":"C4","input":"Players can jump again while in the air. Limit them to one jump until they land. Keep the current jump height."}
+  ]
+}
