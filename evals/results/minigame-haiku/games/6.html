@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Frog Hop</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b1a24;overflow:hidden;touch-action:none;
+    user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font-family:Arial,sans-serif}
+  canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-action:none}
+  #controls{position:fixed;left:0;right:0;bottom:0;height:0;pointer-events:none}
+  .btn{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;
+    background:rgba(255,255,255,.22);border:3px solid rgba(255,255,255,.55);color:#fff;
+    font:bold 30px Arial,sans-serif;display:flex;align-items:center;justify-content:center;
+    touch-action:none;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+  .btn.on{background:rgba(255,255,255,.48)}
+  #left{left:14px}
+  #right{left:100px}
+  #jump{right:14px;width:96px;height:96px;font-size:18px;letter-spacing:1px}
+  #rot{display:none;position:fixed;top:8px;left:0;right:0;text-align:center;color:#fff;
+    font-size:13px;opacity:.85;pointer-events:none;text-shadow:0 1px 3px #000}
+  @media (orientation:portrait) and (pointer:coarse){#rot{display:block}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="rot">Rotate your phone for a bigger view</div>
+<div id="controls">
+  <div class="btn" id="left">&#8592;</div>
+  <div class="btn" id="right">&#8594;</div>
+  <div class="btn" id="jump">JUMP</div>
+</div>
+<script>
+(() => {
+'use strict';
+
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+
+// ---- Logical view and world ----
+const W = 960, H = 540;
+const WORLD_W = 2680;
+const TARGET = 10;          // coins to win
+const START_LIVES = 3;
+
+// ---- Tuning (snappy jump, no air drift) ----
+const GRAV = 2600;
+const JUMP_V = 880;         // peak height ~149px
+const CUT = 0.5;            // releasing jump early cuts the rise
+const MAX_FALL = 1400;
+const SPEED = 280;          // horizontal speed, applied instantly (no momentum)
+const COYOTE = 0.1, JUMP_BUFFER = 0.12;
+
+const FW = 26, FH = 24;     // frog size
+
+// Platforms: top-left x, top y, width. Ground is the one at y=500.
+const PLATS = [
+  {x:0,    y:500, w:400},
+  {x:440,  y:430, w:140},
+  {x:640,  y:360, w:120},
+  {x:820,  y:290, w:140},
+  {x:1010, y:380, w:120},
+  {x:1180, y:300, w:160},
+  {x:1400, y:400, w:120},
+  {x:1580, y:330, w:140},
+  {x:1780, y:250, w:120},
+  {x:1960, y:350, w:160},
+  {x:2180, y:440, w:140},
+  {x:2380, y:360, w:200},
+];
+
+// Spikes sit on top of a platform (p = platform index, off = offset from its left edge)
+const SPIKES = [
+  {p:0,  off:200, w:40},
+  {p:3,  off:40,  w:60},
+  {p:5,  off:50,  w:50},
+  {p:7,  off:30,  w:60},
+  {p:9,  off:60,  w:50},
+  {p:11, off:100, w:40},
+];
+
+// Coin centers
+const COIN_POS = [
+  [150,455],[470,390],[680,320],[870,250],[1060,340],[1230,260],
+  [1450,360],[1640,290],[1830,210],[2010,310],[2230,400],[2420,320],
+];
+
+const hasSpike = PLATS.map((_, i) => SPIKES.some(s => s.p === i));
+
+// ---- State ----
+let dpr = 1, S = 1, OX = 0, OY = 0;
+let state = 'title';
+let lives, coins, frog, coinList, checkpoint;
+let cam = 0, time = 0, shakeT = 0, flashT = 0, ouchT = 0, ouchText = '';
+let invuln = 0, jumpBuf = 0, jumpAge = 1, coyote = 0, grounded = false;
+let sq = 1, facing = 1;
+
+const keys = {left:false, right:false, jump:false};
+const touch = {left:new Set(), right:new Set(), jump:new Set()};
+
+function mod(a, n) { return ((a % n) + n) % n; }
+
+function reset() {
+  state = 'playing';
+  lives = START_LIVES;
+  coins = 0;
+  coinList = COIN_POS.map(([x, y]) => ({x, y, got:false}));
+  const p = PLATS[0];
+  checkpoint = {x: p.x + 30, y: p.y - FH};
+  frog = {x: checkpoint.x, y: checkpoint.y, vx: 0, vy: 0};
+  invuln = 0; jumpBuf = 0; coyote = 0; grounded = false;
+  sq = 1; cam = 0; shakeT = 0; flashT = 0; ouchT = 0;
+}
+
+function respawn() {
+  frog.x = checkpoint.x; frog.y = checkpoint.y;
+  frog.vx = 0; frog.vy = 0;
+  invuln = 1.5;
+  coyote = 0; jumpBuf = 0; sq = 1;
+}
+
+function loseLife(text) {
+  if (state !== 'playing') return;
+  lives--;
+  shakeT = 0.4;
+  flashT = 0.25;
+  ouchT = 1; ouchText = text;
+  if (lives <= 0) { state = 'over'; return; }
+  respawn();
+}
+
+function update(dt) {
+  time += dt;
+  if (shakeT > 0) shakeT -= dt;
+  if (flashT > 0) flashT -= dt;
+  if (ouchT > 0) ouchT -= dt;
+  if (state !== 'playing') return;
+  if (invuln > 0) invuln -= dt;
+
+  const L = keys.left || touch.left.size > 0;
+  const R = keys.right || touch.right.size > 0;
+  const J = keys.jump || touch.jump.size > 0;
+  const dir = (R ? 1 : 0) - (L ? 1 : 0);
+  if (dir) facing = dir;
+
+  // Horizontal: velocity is set directly, so there is no momentum drift in the air.
+  frog.vx = dir * SPEED;
+  frog.x = Math.max(0, Math.min(WORLD_W - FW, frog.x + frog.vx * dt));
+
+  // Vertical
+  const prevBottom = frog.y + FH;
+  jumpAge += dt;
+  frog.vy = Math.min(frog.vy + GRAV * dt, MAX_FALL);
+  if (!J && jumpAge > 0.06 && frog.vy < -JUMP_V * CUT) frog.vy = -JUMP_V * CUT;
+  frog.y += frog.vy * dt;
+
+  // One-way platforms: only land when falling onto the top surface.
+  const was = grounded;
+  grounded = false;
+  if (frog.vy >= 0) {
+    for (let i = 0; i < PLATS.length; i++) {
+      const p = PLATS[i];
+      if (frog.x + FW > p.x + 2 && frog.x < p.x + p.w - 2 &&
+          prevBottom <= p.y + 1 && frog.y + FH >= p.y) {
+        frog.y = p.y - FH;
+        frog.vy = 0;
+        grounded = true;
+        if (!was) sq = 0.7;
+        if (!hasSpike[i]) {
+          checkpoint = {
+            x: Math.max(p.x, Math.min(p.x + p.w - FW, frog.x)),
+            y: p.y - FH
+          };
+        }
+        break;
+      }
+    }
+  }
+
+  // Jump (coyote time + input buffer for responsiveness)
+  coyote = grounded ? COYOTE : Math.max(0, coyote - dt);
+  jumpBuf = Math.max(0, jumpBuf - dt);
+  if (jumpBuf > 0 && coyote > 0) {
+    frog.vy = -JUMP_V;
+    coyote = 0; jumpBuf = 0; grounded = false;
+    jumpAge = 0;
+    sq = 1.25;
+  }
+  sq += (1 - sq) * Math.min(1, dt * 12);
+
+  // Spikes (only when not in post-respawn invulnerability)
+  if (invuln <= 0) {
+    const fx = frog.x + 5, fy = frog.y + 5, fw = FW - 10, fh = FH - 5;
+    for (const s of SPIKES) {
+      const p = PLATS[s.p];
+      const sx = p.x + s.off, sy = p.y - 16;
+      if (fx < sx + s.w && fx + fw > sx && fy < sy + 16 && fy + fh > sy) {
+        loseLife('Ouch!');
+        return;
+      }
+    }
+  }
+
+  // Falling into the void
+  if (frog.y > H + 60) { loseLife('Splash!'); return; }
+
+  // Coins
+  const cx = frog.x + FW / 2, cy = frog.y + FH / 2;
+  for (const c of coinList) {
+    if (!c.got && Math.hypot(c.x - cx, c.y - cy) < 22) {
+      c.got = true;
+      coins++;
+      if (coins >= TARGET) { state = 'won'; return; }
+    }
+  }
+
+  // Camera follows horizontally
+  const tgt = Math.max(0, Math.min(WORLD_W - W, frog.x + FW / 2 - W / 2));
+  cam += (tgt - cam) * Math.min(1, dt * 8);
+}
+
+// ---- Drawing ----
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#6fc8ff');
+  g.addColorStop(1, '#e6f7ff');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 0; i < 6; i++) {
+    const x = mod(i * 260 - cam * 0.25, W + 300) - 150;
+    const y = 60 + (i % 3) * 45;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 60, 22, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 35, y - 8, 40, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#9be07a';
+  for (let i = 0; i < 5; i++) {
+    const x = mod(i * 420 - cam * 0.5, W + 400) - 200;
+    ctx.beginPath();
+    ctx.ellipse(x, H, 180, 110, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawPlatforms() {
+  for (const p of PLATS) {
+    const ground = p.y === 500;
+    const h = ground ? H - p.y : 18;
+    ctx.fillStyle = '#8b5a2b';
+    ctx.fillRect(p.x, p.y, p.w, h);
+    ctx.fillStyle = '#5cc13a';
+    ctx.fillRect(p.x, p.y, p.w, 8);
+    ctx.strokeStyle = '#4a2f14';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(p.x, p.y, p.w, h);
+  }
+}
+
+function drawSpikes() {
+  ctx.fillStyle = '#cfd6dd';
+  ctx.strokeStyle = '#5b6670';
+  ctx.lineWidth = 1.5;
+  for (const s of SPIKES) {
+    const p = PLATS[s.p];
+    const n = Math.max(1, Math.round(s.w / 10));
+    const sw = s.w / n;
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const x0 = p.x + s.off + k * sw;
+      ctx.moveTo(x0, p.y);
+      ctx.lineTo(x0 + sw / 2, p.y - 16);
+      ctx.lineTo(x0 + sw, p.y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+function drawCoins() {
+  for (const c of coinList) {
+    if (c.got) continue;
+    const t = time * 4 + c.x * 0.05;
+    const rx = Math.max(2, 9 * Math.abs(Math.cos(t)));
+    const y = c.y + Math.sin(time * 3 + c.x) * 3;
+    ctx.beginPath();
+    ctx.ellipse(c.x, y, rx, 11, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd23f';
+    ctx.fill();
+    ctx.strokeStyle = '#b8860b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+function drawFrog() {
+  if (invuln > 0 && Math.floor(time * 12) % 2 === 0) return; // blink while invulnerable
+  const cx = frog.x + FW / 2, bot = frog.y + FH;
+  ctx.save();
+  ctx.translate(Math.round(cx), Math.round(bot));
+  ctx.scale(2 - sq, sq);
+
+  // legs
+  ctx.fillStyle = '#2e9e42';
+  ctx.beginPath();
+  ctx.ellipse(-11, -3, 5, 3, 0, 0, Math.PI * 2);
+  ctx.ellipse(11, -3, 5, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // body
+  ctx.fillStyle = '#43c75a';
+  ctx.strokeStyle = '#23702f';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, -12, 13, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // belly
+  ctx.fillStyle = '#b7f5bf';
+  ctx.beginPath();
+  ctx.ellipse(0, -8, 8, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // eyes
+  for (const ex of [-6, 6]) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(ex, -20, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath();
+    ctx.arc(ex + facing * 1.5, -20, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  if (ouchT > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, ouchT * 2);
+    ctx.font = 'bold 26px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 4;
+    const ty = frog.y - 16 - (1 - ouchT) * 24;
+    ctx.strokeText(ouchText, cx, ty);
+    ctx.fillText(ouchText, cx, ty);
+    ctx.restore();
+  }
+}
+
+function drawHUD() {
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 30px Arial';
+  ctx.textAlign = 'left';
+  for (let i = 0; i < START_LIVES; i++) {
+    ctx.fillStyle = i < lives ? '#ff4d6d' : 'rgba(0,0,0,0.3)';
+    ctx.fillText('\u2665', 18 + i * 34, 30);
+  }
+
+  ctx.fillStyle = '#ffd23f';
+  ctx.strokeStyle = '#b8860b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(W - 120, 30, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 24px Arial';
+  ctx.textAlign = 'left';
+  ctx.fillText(`${coins} / ${TARGET}`, W - 100, 30);
+}
+
+function drawOverlay() {
+  ctx.fillStyle = 'rgba(5,15,25,0.62)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+
+  let title, lines, prompt;
+  if (state === 'title') {
+    title = 'FROG HOP';
+    lines = [
+      'Collect 10 coins. Avoid the spikes. You have 3 lives.',
+      'Keys: \u2190 \u2192 move  \u00b7  Space / \u2191 jump  \u00b7  R restart',
+      'Phone: \u2190 \u2192 move  \u00b7  JUMP button',
+    ];
+    prompt = 'Tap or press Space to start';
+  } else if (state === 'won') {
+    title = 'You win!';
+    lines = [`You collected ${coins} coins with ${lives} ${lives === 1 ? 'life' : 'lives'} left.`];
+    prompt = 'Tap or press Space to play again';
+  } else {
+    title = 'Game over';
+    lines = ['Out of lives.'];
+    prompt = 'Tap or press Space to retry';
+  }
+
+  ctx.font = 'bold 64px Arial';
+  ctx.fillText(title, W / 2, H / 2 - 90);
+  ctx.font = '22px Arial';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, H / 2 - 20 + i * 34));
+  ctx.font = 'bold 24px Arial';
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillText(prompt, W / 2, H / 2 + 110);
+}
+
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b1a24';
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+  let shx = 0, shy = 0;
+  if (shakeT > 0) {
+    const k = 7 * (shakeT / 0.4);
+    shx = (Math.random() * 2 - 1) * k;
+    shy = (Math.random() * 2 - 1) * k;
+  }
+  ctx.setTransform(dpr * S, 0, 0, dpr * S, dpr * (OX + shx * S), dpr * (OY + shy * S));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  ctx.clip();
+
+  drawBackground();
+  ctx.save();
+  ctx.translate(-Math.round(cam), 0);
+  drawPlatforms();
+  drawSpikes();
+  drawCoins();
+  drawFrog();
+  ctx.restore();
+
+  drawHUD();
+  if (state !== 'playing') drawOverlay();
+  if (flashT > 0) {
+    ctx.fillStyle = `rgba(255,40,40,${flashT * 0.6})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+}
+
+// ---- Layout ----
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(innerWidth * dpr);
+  cv.height = Math.round(innerHeight * dpr);
+  S = Math.min(innerWidth / W, innerHeight / H);
+  OX = (innerWidth - W * S) / 2;
+  OY = (innerHeight - H * S) / 2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---- Input: keyboard ----
+window.addEventListener('keydown', e => {
+  const c = e.code;
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(c)) e.preventDefault();
+  if (c === 'KeyR') { reset(); return; }
+  if (state !== 'playing') {
+    if ((c === 'Space' || c === 'Enter') && !e.repeat) reset();
+    return;
+  }
+  if (c === 'ArrowLeft' || c === 'KeyA') keys.left = true;
+  else if (c === 'ArrowRight' || c === 'KeyD') keys.right = true;
+  else if (c === 'Space' || c === 'ArrowUp' || c === 'KeyW') {
+    keys.jump = true;
+    if (!e.repeat) jumpBuf = JUMP_BUFFER;
+  }
+});
+window.addEventListener('keyup', e => {
+  const c = e.code;
+  if (c === 'ArrowLeft' || c === 'KeyA') keys.left = false;
+  else if (c === 'ArrowRight' || c === 'KeyD') keys.right = false;
+  else if (c === 'Space' || c === 'ArrowUp' || c === 'KeyW') keys.jump = false;
+});
+window.addEventListener('blur', () => {
+  keys.left = keys.right = keys.jump = false;
+  touch.left.clear(); touch.right.clear(); touch.jump.clear();
+  document.querySelectorAll('.btn').forEach(b => b.classList.remove('on'));
+});
+window.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---- Input: touch / pointer buttons ----
+function bindBtn(id, name) {
+  const el = document.getElementById(id);
+  const up = e => {
+    touch[name].delete(e.pointerId);
+    if (touch[name].size === 0) el.classList.remove('on');
+  };
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    touch[name].add(e.pointerId);
+    el.classList.add('on');
+    if (state !== 'playing') reset();
+    if (name === 'jump') jumpBuf = JUMP_BUFFER;
+  });
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('lostpointercapture', up);
+}
+bindBtn('left', 'left');
+bindBtn('right', 'right');
+bindBtn('jump', 'jump');
+
+// Tap/click on the game area starts or restarts
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (state !== 'playing') reset();
+});
+
+if (!('ontouchstart' in window) && !navigator.maxTouchPoints) {
+  document.getElementById('controls').style.display = 'none';
+}
+
+// ---- Loop ----
+reset();
+state = 'title';
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

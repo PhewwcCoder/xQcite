@@ -1,0 +1,62 @@
+{
+  "note": "Scored before key.json was opened.",
+  "keySha256": "5d24ee8c12f5af108b21efd76cc514d2135b5c6bfcabd99a4ba0b5d41aea720e",
+  "method": {
+    "C6": "Worked out from jump height, jump distance and the level layout. Not played through by the assistant.",
+    "C8": "Shake size read from the code, checked at 1280x720.",
+    "C11": "Full held jump on flat ground at an exact 60 frames per second. Game 5 is exactly on the limit.",
+    "others": "Tested in the running game in Microsoft Edge on Windows, with touch emulated at 390x844 and 844x390."
+  },
+  "max": 11,
+  "games": {
+    "1": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 517
+    },
+    "2": {
+      "score": 10,
+      "failed": [
+        "C11"
+      ],
+      "fullJumpMs": 733
+    },
+    "3": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 550
+    },
+    "4": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 583
+    },
+    "5": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 700
+    },
+    "6": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 683
+    },
+    "7": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 450
+    },
+    "8": {
+      "score": 10,
+      "failed": [
+        "C11"
+      ],
+      "fullJumpMs": 717
+    },
+    "9": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 683
+    }
+  }
+}

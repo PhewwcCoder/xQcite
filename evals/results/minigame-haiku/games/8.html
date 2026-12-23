@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Frog Hop</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #4fa9ff; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+    font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  }
+  canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between;
+    padding: 12px 16px; color: #fff; font-size: 22px; font-weight: 800; pointer-events: none;
+    text-shadow: 0 2px 0 rgba(0, 0, 0, .35);
+  }
+  #controls {
+    position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between;
+    align-items: flex-end; padding: 16px; box-sizing: border-box; pointer-events: none;
+  }
+  #controls .group { display: flex; gap: 14px; }
+  .btn {
+    pointer-events: auto; width: 82px; height: 82px; border-radius: 50%; box-sizing: border-box;
+    border: 3px solid rgba(255, 255, 255, .75); background: rgba(20, 40, 20, .35); color: #fff;
+    font-size: 30px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+    touch-action: none;
+  }
+  .btn.jump { width: 110px; border-radius: 41px; font-size: 20px; }
+  .btn.active { background: rgba(255, 255, 255, .35); }
+  #overlay {
+    position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    justify-content: center; background: rgba(10, 30, 20, .55); color: #fff; text-align: center;
+    padding: 24px; box-sizing: border-box; cursor: pointer;
+  }
+  #overlay h1 { margin: 0 0 12px; font-size: 44px; }
+  #overlay p { margin: 6px 0; font-size: 18px; line-height: 1.4; max-width: 460px; }
+  #overlay .hint { margin-top: 18px; font-weight: 700; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="coinHud">Coins 0/10</div><div id="lifeHud">♥♥♥</div></div>
+<div id="controls">
+  <div class="group">
+    <div class="btn" id="bLeft">◀</div>
+    <div class="btn" id="bRight">▶</div>
+  </div>
+  <div class="group"><div class="btn jump" id="bJump">JUMP</div></div>
+</div>
+<div id="overlay">
+  <h1 id="oTitle"></h1>
+  <p id="oText"></p>
+  <p class="hint" id="oHint"></p>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const $ = id => document.getElementById(id);
+
+  // ---------- Tuning ----------
+  const WORLD_W = 2500;
+  const PIT_Y = 560;            // falling below this costs a life
+  const PH = 22;                // platform thickness
+  const MAX_LIVES = 3;
+  const WIN_COINS = 10;
+  const GRAVITY = 2200;
+  const FALL_MULT = 1.4;        // falls faster than it rises = snappy
+  const CUT_MULT = 2.5;         // let go of jump early = short hop
+  const JUMP_V = 860;
+  const MAX_FALL = 1300;
+  const RUN = 270;
+  const ACC_GROUND = 3000;
+  const ACC_AIR = 2000;
+  const COYOTE = 0.09;
+  const BUFFER = 0.12;
+  const FROG_W = 24, FROG_H = 22;
+  const SHAKE_TIME = 0.3, SHAKE_MAG = 5;
+  const INVULN = 1.5;
+
+  // ---------- Level ----------
+  const RAW_PLATFORMS = [
+    { x: 0,    y: 440, w: 200, cp: true },
+    { x: 260,  y: 380, w: 120 },
+    { x: 440,  y: 320, w: 110 },
+    { x: 620,  y: 390, w: 140 },
+    { x: 810,  y: 300, w: 120 },
+    { x: 990,  y: 230, w: 110, cp: true },
+    { x: 1160, y: 320, w: 150 },
+    { x: 1370, y: 400, w: 120 },
+    { x: 1540, y: 330, w: 110 },
+    { x: 1700, y: 250, w: 140, cp: true },
+    { x: 1900, y: 340, w: 120 },
+    { x: 2070, y: 420, w: 160 },
+    { x: 2280, y: 340, w: 180 }
+  ];
+  const PLATFORMS = RAW_PLATFORMS.map(p => ({ ...p, h: PH }));
+
+  // spikes sit on top of a platform; y = platform top, n = number of spikes
+  const SPIKES = [
+    { x: 650,  y: 390, n: 3 },
+    { x: 830,  y: 300, n: 2 },
+    { x: 1190, y: 320, n: 3 },
+    { x: 1395, y: 400, n: 2 },
+    { x: 1570, y: 330, n: 2 },
+    { x: 1925, y: 340, n: 2 },
+    { x: 2095, y: 420, n: 3 },
+    { x: 2300, y: 340, n: 3 }
+  ];
+
+  // 15 coins, you need 10
+  const LEVEL_COINS = [
+    { x: 120, y: 395 }, { x: 320, y: 335 }, { x: 435, y: 215 }, { x: 495, y: 275 },
+    { x: 720, y: 345 }, { x: 870, y: 255 }, { x: 1040, y: 185 }, { x: 1130, y: 290 },
+    { x: 1230, y: 275 }, { x: 1430, y: 355 }, { x: 1595, y: 285 }, { x: 1770, y: 205 },
+    { x: 1960, y: 295 }, { x: 2150, y: 375 }, { x: 2350, y: 295 }
+  ];
+
+  // ---------- State ----------
+  let state = 'title';          // title | play | win | lose
+  let frog, lives, coins, coinList, checkpoint;
+  let camX = 0, time = 0, shakeT = 0, flashT = 0;
+  let particles = [];
+  const input = { left: false, right: false, jumpHeld: false };
+  let dpr = 1, scale = 1, viewW = 800, offY = 0;
+
+  // ---------- Helpers ----------
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // rect overlap with a 0.5px vertical margin so standing on a surface never counts as inside it
+  const hit = (a, b) =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y + 0.5 < b.y + b.h && a.y + a.h - 0.5 > b.y;
+  const overlap = (a, b) =>
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(innerWidth * dpr);
+    canvas.height = Math.round(innerHeight * dpr);
+    scale = Math.min(innerHeight / 420, innerWidth / 360);
+    viewW = innerWidth / scale;
+    const viewH = innerHeight / scale;
+    offY = viewH / 2 - 320;     // keep the level's middle on screen
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  function makeFrog(x, y) {
+    return { x, y, w: FROG_W, h: FROG_H, vx: 0, vy: 0, onGround: false,
+             coyote: 0, buffer: 0, face: 1, inv: 0, sx: 1, sy: 1 };
+  }
+
+  function stepFrog(f, dt) {
+    const wasGround = f.onGround;
+
+    // horizontal: move toward target speed quickly
+    const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    if (dir) f.face = dir;
+    const diff = dir * RUN - f.vx;
+    const acc = (f.onGround ? ACC_GROUND : ACC_AIR) * dt;
+    f.vx += clamp(diff, -acc, acc);
+
+    // coyote time + jump buffer
+    f.coyote = f.onGround ? COYOTE : f.coyote - dt;
+    f.buffer -= dt;
+    if (f.buffer > 0 && f.coyote > 0) {
+      f.vy = -JUMP_V;
+      f.buffer = 0;
+      f.coyote = 0;
+      f.onGround = false;
+      f.sx = 0.75; f.sy = 1.25;       // stretch on takeoff
+    }
+
+    // gravity: short hop when released early, fast fall
+    let g = GRAVITY;
+    if (f.vy < 0 && !input.jumpHeld) g *= CUT_MULT;
+    else if (f.vy > 0) g *= FALL_MULT;
+    f.vy = Math.min(f.vy + g * dt, MAX_FALL);
+
+    // resolve X
+    f.x += f.vx * dt;
+    for (const p of PLATFORMS) {
+      if (hit(f, p)) {
+        f.x = f.vx > 0 ? p.x - f.w : p.x + p.w;
+        f.vx = 0;
+      }
+    }
+    f.x = clamp(f.x, 0, WORLD_W - f.w);
+
+    // resolve Y
+    f.y += f.vy * dt;
+    f.onGround = false;
+    for (const p of PLATFORMS) {
+      if (hit(f, p)) {
+        if (f.vy >= 0) { f.y = p.y - f.h; f.onGround = true; }
+        else           { f.y = p.y + p.h; }
+        f.vy = 0;
+      }
+    }
+
+    if (f.onGround && !wasGround) { f.sx = 1.2; f.sy = 0.8; }  // squash on landing
+  }
+
+  function updateHUD() {
+    $('coinHud').textContent = `Coins ${coins}/${WIN_COINS}`;
+    $('lifeHud').textContent = '♥'.repeat(Math.max(0, lives)) + '♡'.repeat(Math.max(0, MAX_LIVES - lives));
+  }
+
+  function showOverlay(title, text, hint) {
+    $('oTitle').textContent = title;
+    $('oText').textContent = text;
+    $('oHint').textContent = hint;
+    $('overlay').style.display = 'flex';
+  }
+  function hideOverlay() { $('overlay').style.display = 'none'; }
+
+  function burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 80 + Math.random() * 120;
+      particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 120,
+                       life: 0.5, max: 0.5, color });
+    }
+  }
+
+  function reset() {
+    lives = MAX_LIVES;
+    coins = 0;
+    coinList = LEVEL_COINS.map(c => ({ x: c.x, y: c.y, got: false }));
+    checkpoint = { x: PLATFORMS[0].x + 10, y: PLATFORMS[0].y - FROG_H, px: PLATFORMS[0].x };
+    frog = makeFrog(checkpoint.x, checkpoint.y);
+    camX = clamp(frog.x + frog.w / 2 - viewW / 2, 0, Math.max(0, WORLD_W - viewW));
+    particles = [];
+    shakeT = 0; flashT = 0;
+    input.left = input.right = input.jumpHeld = false;
+    updateHUD();
+  }
+
+  function startGame() {
+    reset();
+    state = 'play';
+    hideOverlay();
+  }
+
+  function win() {
+    state = 'win';
+    showOverlay('You win! 🐸', `All ${WIN_COINS} coins collected.`, 'Tap or press Space to play again');
+  }
+
+  function lose() {
+    state = 'lose';
+    showOverlay('Game over', 'Out of lives.', 'Tap or press Space to try again');
+  }
+
+  function hurt(kind) {
+    if (kind === 'spike') shakeT = SHAKE_TIME;   // small brrr
+    flashT = 0.25;
+    lives--;
+    updateHUD();
+    if (lives <= 0) { lose(); return; }
+    frog.x = checkpoint.x; frog.y = checkpoint.y;
+    frog.vx = 0; frog.vy = 0; frog.inv = INVULN;
+    camX = clamp(frog.x + frog.w / 2 - viewW / 2, 0, Math.max(0, WORLD_W - viewW));
+  }
+
+  function checkWorld() {
+    if (frog.y > PIT_Y) { hurt('pit'); return; }
+
+    // checkpoints
+    for (const p of PLATFORMS) {
+      if (!p.cp || !frog.onGround || Math.abs(frog.y + frog.h - p.y) > 0.6) continue;
+      const cx = frog.x + frog.w / 2;
+      if (cx > p.x && cx < p.x + p.w && checkpoint.px !== p.x) {
+        checkpoint = { x: p.x + 10, y: p.y - FROG_H, px: p.x };
+      }
+    }
+
+    // coins
+    for (const c of coinList) {
+      if (c.got) continue;
+      if (frog.x < c.x + 9 && frog.x + frog.w > c.x - 9 &&
+          frog.y < c.y + 9 && frog.y + frog.h > c.y - 9) {
+        c.got = true;
+        coins++;
+        burst(c.x, c.y, '#ffd54f', 10);
+        updateHUD();
+        if (coins >= WIN_COINS) { win(); return; }
+      }
+    }
+
+    // spikes
+    if (frog.inv <= 0) {
+      const hb = { x: frog.x + 4, y: frog.y + 6, w: frog.w - 8, h: frog.h - 6 };
+      for (const s of SPIKES) {
+        const sb = { x: s.x + 2, y: s.y - 14, w: s.n * 14 - 4, h: 14 };
+        if (overlap(hb, sb)) { hurt('spike'); return; }
+      }
+    }
+  }
+
+  function update(dt) {
+    frog.inv = Math.max(0, frog.inv - dt);
+    const n = Math.ceil(dt / (1 / 120));
+    const h = dt / n;
+    for (let i = 0; i < n && state === 'play'; i++) {
+      stepFrog(frog, h);
+      checkWorld();
+    }
+  }
+
+  // ---------- Rendering ----------
+  function drawCloud(x, y) {
+    ctx.beginPath();
+    ctx.arc(x, y, 24, 0, Math.PI * 2);
+    ctx.arc(x + 28, y - 10, 30, 0, Math.PI * 2);
+    ctx.arc(x + 58, y, 22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawFrog(f) {
+    if (f.inv > 0 && Math.floor(time * 12) % 2 === 0) return;   // blink while invulnerable
+    ctx.save();
+    ctx.translate(f.x + f.w / 2, f.y + f.h);
+    ctx.scale(f.sx * f.face, f.sy);
+    // back legs
+    ctx.fillStyle = '#2e7d32';
+    ctx.beginPath(); ctx.ellipse(-8, -4, 5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(8, -4, 5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+    // body
+    ctx.fillStyle = '#4caf50';
+    ctx.beginPath(); ctx.ellipse(0, -10, 12, 9, 0, 0, Math.PI * 2); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(-3, -17, 4.2, 0, Math.PI * 2); ctx.arc(6, -17, 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath(); ctx.arc(-2, -17, 2, 0, Math.PI * 2); ctx.arc(7, -17, 2, 0, Math.PI * 2); ctx.fill();
+    // mouth
+    ctx.strokeStyle = '#1b5e20'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(2, -10, 4, 0.2, Math.PI - 0.2); ctx.stroke();
+    ctx.restore();
+  }
+
+  function draw() {
+    const W = innerWidth, H = innerHeight;
+
+    // screen-space background
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#4fa9ff');
+    sky.addColorStop(1, '#bfe9ff');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,.85)';
+    const span = W + 300;
+    for (let i = 0; i < 8; i++) {
+      const cx = (((i * 247 - camX * 0.3) % span) + span) % span - 150;
+      drawCloud(cx, 50 + (i % 4) * 45);
+    }
+
+    // world
+    const amp = shakeT > 0 ? SHAKE_MAG * (shakeT / SHAKE_TIME) : 0;
+    const ox = (Math.random() * 2 - 1) * amp;
+    const oy = (Math.random() * 2 - 1) * amp;
+    const k = dpr * scale;
+    ctx.setTransform(k, 0, 0, k, dpr * scale * (-camX + ox), dpr * scale * (offY + oy));
+
+    // platforms
+    for (const p of PLATFORMS) {
+      ctx.fillStyle = '#8d6136';
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = 'rgba(0,0,0,.15)';
+      ctx.fillRect(p.x, p.y + p.h - 5, p.w, 5);
+      ctx.fillStyle = '#4caf50';
+      ctx.fillRect(p.x, p.y, p.w, 7);
+      ctx.fillStyle = '#2e7d32';
+      ctx.fillRect(p.x, p.y + 7, p.w, 3);
+      if (p.cp) {
+        const px = p.x + p.w - 14;
+        const active = checkpoint.px === p.x;
+        ctx.fillStyle = '#eceff1';
+        ctx.fillRect(px, p.y - 40, 3, 40);
+        ctx.beginPath();
+        ctx.moveTo(px + 3, p.y - 40); ctx.lineTo(px + 3, p.y - 28); ctx.lineTo(px + 20, p.y - 34);
+        ctx.closePath();
+        ctx.fillStyle = active ? '#ffeb3b' : '#90a4ae';
+        ctx.fill();
+      }
+    }
+
+    // spikes
+    ctx.lineWidth = 2;
+    for (const s of SPIKES) {
+      for (let i = 0; i < s.n; i++) {
+        const x0 = s.x + i * 14;
+        ctx.beginPath();
+        ctx.moveTo(x0, s.y); ctx.lineTo(x0 + 7, s.y - 14); ctx.lineTo(x0 + 14, s.y);
+        ctx.closePath();
+        ctx.fillStyle = '#cfd8dc'; ctx.fill();
+        ctx.strokeStyle = '#607d8b'; ctx.stroke();
+      }
+    }
+
+    // coins
+    for (let i = 0; i < coinList.length; i++) {
+      const c = coinList[i];
+      if (c.got) continue;
+      const y = c.y + Math.sin(time * 3 + i) * 2;
+      ctx.beginPath(); ctx.arc(c.x, y, 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffc107'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#ff8f00'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(c.x - 3, y - 3, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fill();
+    }
+
+    // frog
+    if (frog) drawFrog(frog);
+
+    // particles
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+
+    // red hit flash (screen space)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (flashT > 0) {
+      ctx.fillStyle = `rgba(255,40,40,${(flashT / 0.25) * 0.3})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // ---------- Loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    time += dt;
+    shakeT = Math.max(0, shakeT - dt);
+    flashT = Math.max(0, flashT - dt);
+
+    if (frog) {
+      frog.sx += (1 - frog.sx) * Math.min(1, dt * 12);
+      frog.sy += (1 - frog.sy) * Math.min(1, dt * 12);
+      if (state === 'play') update(dt);
+      const target = clamp(frog.x + frog.w / 2 - viewW / 2, 0, Math.max(0, WORLD_W - viewW));
+      camX += (target - camX) * Math.min(1, dt * 8);
+    }
+
+    for (const p of particles) {
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 900 * dt; p.life -= dt;
+    }
+    particles = particles.filter(p => p.life > 0);
+
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- Input ----------
+  const KEYS = {
+    ArrowLeft: 'left', KeyA: 'left',
+    ArrowRight: 'right', KeyD: 'right',
+    ArrowUp: 'jump', KeyW: 'jump', Space: 'jump'
+  };
+
+  addEventListener('keydown', e => {
+    if (state !== 'play') {
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        startGame();
+      }
+      return;
+    }
+    if (e.code === 'KeyR') { startGame(); return; }
+    const k = KEYS[e.code];
+    if (!k) return;
+    e.preventDefault();
+    if (k === 'left') input.left = true;
+    else if (k === 'right') input.right = true;
+    else {
+      if (!e.repeat) frog.buffer = BUFFER;
+      input.jumpHeld = true;
+    }
+  });
+
+  addEventListener('keyup', e => {
+    const k = KEYS[e.code];
+    if (!k) return;
+    if (k === 'left') input.left = false;
+    else if (k === 'right') input.right = false;
+    else input.jumpHeld = false;
+  });
+
+  addEventListener('blur', () => { input.left = input.right = input.jumpHeld = false; });
+  document.addEventListener('contextmenu', e => e.preventDefault());
+
+  function bindHold(id, onDown, onUp) {
+    const el = $(id);
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      el.classList.add('active');
+      onDown();
+    });
+    const up = e => {
+      e.preventDefault();
+      el.classList.remove('active');
+      onUp();
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerleave', up);
+  }
+  bindHold('bLeft', () => { input.left = true; }, () => { input.left = false; });
+  bindHold('bRight', () => { input.right = true; }, () => { input.right = false; });
+  bindHold('bJump', () => {
+    if (state === 'play') frog.buffer = BUFFER;
+    input.jumpHeld = true;
+  }, () => { input.jumpHeld = false; });
+
+  $('overlay').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (state !== 'play') startGame();
+  });
+
+  // ---------- Boot ----------
+  reset();
+  showOverlay(
+    '🐸 Frog Hop',
+    'Grab 10 coins to win. Spikes and pits cost a life. You have 3 lives. Phone: use the buttons below. Keyboard: Arrows/A-D to move, Space/W to jump.',
+    'Tap or press Space to start'
+  );
+  requestAnimationFrame(t => { last = t; frame(t); });
+})();
+</script>
+</body>
+</html>

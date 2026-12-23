@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Frog Hop</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; background: #10202e; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #wrap {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    height: min(calc(100dvh - 110px), calc(100vw * 4 / 3));
+  }
+  canvas { width: 100%; height: 100%; display: block; border-radius: 8px; }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; padding: 20px;
+    background: rgba(10, 25, 40, 0.78); color: #fff; text-align: center;
+    border-radius: 8px;
+  }
+  #overlay.hidden { display: none; }
+  #title { font-size: 2.2em; color: #7CFC6A; }
+  #msg { font-size: 1.05em; line-height: 1.45; max-width: 330px; }
+  #btn {
+    font-size: 1.2em; padding: 12px 30px; border: none; border-radius: 10px;
+    background: #7CFC6A; color: #10202e; font-weight: 700; cursor: pointer;
+  }
+  #controls {
+    display: flex; gap: 12px; width: 100%; max-width: 480px; height: 90px;
+    padding: 0 10px; margin-top: 8px;
+  }
+  .pad {
+    flex: 1; border-radius: 14px; border: 2px solid rgba(255,255,255,0.3);
+    background: rgba(255,255,255,0.15); color: #fff; font-size: 28px; font-weight: 700;
+    touch-action: none; cursor: pointer;
+  }
+  .pad.jump { flex: 1.4; background: rgba(124,252,106,0.3); font-size: 22px; }
+  .pad.active { background: rgba(255,255,255,0.38); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="overlay">
+    <h1 id="title"></h1>
+    <p id="msg"></p>
+    <button id="btn"></button>
+  </div>
+</div>
+<div id="controls">
+  <button class="pad" id="padL">&#9664;</button>
+  <button class="pad jump" id="padJ">JUMP</button>
+  <button class="pad" id="padR">&#9654;</button>
+</div>
+
+<script>
+(() => {
+  // ---------- Config ----------
+  const W = 480, H = 640;
+  const GRAV = 0.9, JUMP_V = -15, MAX_FALL = 18, MOVE = 4.4;
+  const FROG_W = 28, FROG_H = 24;
+  const START = { x: 20, y: 576 };
+  const MAX_LIVES = 3, WIN_COINS = 10;
+  const STEP = 1000 / 60;
+
+  // ---------- Level ----------
+  const platforms = [
+    { x: 0,   y: 600, w: 480, h: 40, ground: true },
+    { x: 30,  y: 505, w: 120, h: 16 },
+    { x: 250, y: 445, w: 120, h: 16 },
+    { x: 60,  y: 375, w: 110, h: 16 },
+    { x: 260, y: 305, w: 130, h: 16 },
+    { x: 110, y: 235, w: 120, h: 16 },
+    { x: 320, y: 165, w: 110, h: 16 },
+    { x: 150, y: 95,  w: 170, h: 16 },
+  ];
+  // spikes: y is the top of the spike (base sits on the platform top)
+  const spikes = [
+    { x: 190, y: 588, w: 48 },
+    { x: 390, y: 588, w: 40 },
+    { x: 290, y: 433, w: 40 },
+    { x: 290, y: 293, w: 40 },
+    { x: 360, y: 153, w: 30 },
+    { x: 200, y: 83,  w: 40 },
+  ];
+  const coinSpots = [
+    { x: 90,  y: 470 }, { x: 300, y: 410 }, { x: 110, y: 340 },
+    { x: 380, y: 270 }, { x: 320, y: 270 }, { x: 150, y: 200 },
+    { x: 190, y: 200 }, { x: 380, y: 130 }, { x: 240, y: 60 },
+    { x: 450, y: 570 },
+  ];
+  const clouds = [
+    { x: 80, y: 60, s: 1 }, { x: 370, y: 40, s: 0.8 }, { x: 260, y: 230, s: 0.6 }
+  ];
+
+  // ---------- DOM ----------
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
+
+  const overlay = document.getElementById('overlay');
+  const titleEl = document.getElementById('title');
+  const msgEl = document.getElementById('msg');
+  const btn = document.getElementById('btn');
+
+  // ---------- State ----------
+  let state = 'menu';
+  let frog, coins, lives, collected;
+  let invuln = 0, shake = 0, coyote = 0, jumpBuf = 0, jumpAge = 99;
+  let jumpHeld = false, cut = false, face = 1, t = 0;
+  let acc = 0, lastTime = null;
+  const keys = { left: false, right: false };
+  const pad = { left: false, right: false };
+
+  // ---------- Helpers ----------
+  const overlapRect = (ax, ay, aw, ah, bx, by, bw, bh) =>
+    ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+
+  function resetGame() {
+    lives = MAX_LIVES;
+    collected = 0;
+    coins = coinSpots.map(c => ({ x: c.x, y: c.y, got: false }));
+    invuln = 0; shake = 0;
+    respawn();
+  }
+
+  function respawn() {
+    frog = { x: START.x, y: START.y, vy: 0, grounded: false };
+    coyote = 0; jumpBuf = 0; jumpAge = 99; cut = false; face = 1;
+  }
+
+  function loseLife() {
+    lives--;
+    shake = 12;
+    invuln = 100;
+    respawn();
+    if (lives <= 0) {
+      state = 'dead';
+      showOverlay('Out of lives', `You grabbed ${collected} of ${WIN_COINS} coins.`, 'Try again', startGame);
+    }
+  }
+
+  function showOverlay(title, msg, label, action) {
+    titleEl.textContent = title;
+    msgEl.innerHTML = msg;
+    btn.textContent = label;
+    btn.onclick = () => { btn.blur(); action(); };
+    overlay.classList.remove('hidden');
+  }
+
+  function startGame() {
+    resetGame();
+    state = 'play';
+    overlay.classList.add('hidden');
+    acc = 0;
+  }
+
+  function jumpDown() {
+    if (!jumpHeld) { jumpHeld = true; jumpBuf = 6; }
+  }
+  function jumpUp() { jumpHeld = false; }
+
+  // ---------- Update (fixed 60Hz) ----------
+  function step() {
+    t++;
+
+    // Horizontal
+    const dir = (keys.left || pad.left ? -1 : 0) + (keys.right || pad.right ? 1 : 0);
+    if (dir) { frog.x += dir * MOVE; face = dir; }
+    frog.x = Math.max(0, Math.min(W - FROG_W, frog.x));
+
+    // Coyote time + jump buffer
+    if (frog.grounded) coyote = 6;
+    else if (coyote > 0) coyote--;
+
+    if (jumpBuf > 0) {
+      jumpBuf--;
+      if (coyote > 0) {
+        frog.vy = JUMP_V;
+        coyote = 0; jumpBuf = 0; jumpAge = 0; cut = false;
+      }
+    }
+    if (jumpAge < 99) jumpAge++;
+
+    // Short hop if jump released early (only after a real hold, so taps still jump full height)
+    if (!jumpHeld && jumpAge >= 5 && frog.vy < 0 && !cut) {
+      frog.vy *= 0.5;
+      cut = true;
+    }
+
+    // Gravity
+    frog.vy = Math.min(frog.vy + GRAV, MAX_FALL);
+
+    // Vertical move + one-way platform landing (can jump up through platforms)
+    const prevBottom = frog.y + FROG_H;
+    frog.y += frog.vy;
+    frog.grounded = false;
+    if (frog.vy >= 0) {
+      for (const p of platforms) {
+        if (prevBottom <= p.y + 0.5 &&
+            frog.y + FROG_H >= p.y &&
+            frog.x + FROG_W > p.x &&
+            frog.x < p.x + p.w) {
+          frog.y = p.y - FROG_H;
+          frog.vy = 0;
+          frog.grounded = true;
+          break;
+        }
+      }
+    }
+
+    // Coins
+    for (const c of coins) {
+      if (!c.got && overlapRect(frog.x, frog.y, FROG_W, FROG_H, c.x - 9, c.y - 9, 18, 18)) {
+        c.got = true;
+        collected++;
+      }
+    }
+    if (collected >= WIN_COINS) {
+      state = 'win';
+      showOverlay('You win!', `You grabbed all ${WIN_COINS} coins.`, 'Play again', startGame);
+      return;
+    }
+
+    // Spikes
+    if (invuln > 0) {
+      invuln--;
+    } else {
+      for (const s of spikes) {
+        if (overlapRect(frog.x + 3, frog.y + 3, FROG_W - 6, FROG_H - 3, s.x + 2, s.y + 2, s.w - 4, 10)) {
+          loseLife();
+          break;
+        }
+      }
+    }
+
+    // Fell off the bottom
+    if (state === 'play' && frog.y > H + 40) loseLife();
+
+    if (shake > 0) shake--;
+  }
+
+  // ---------- Drawing ----------
+  function ellipse(x, y, rx, ry, fill, stroke, lw = 2) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke(); }
+  }
+
+  function heart(cx, cy, s, fill) {
+    const x = cx, y = cy;
+    ctx.beginPath();
+    ctx.moveTo(x, y + s / 4);
+    ctx.quadraticCurveTo(x, y, x + s / 4, y);
+    ctx.quadraticCurveTo(x + s / 2, y, x + s / 2, y + s / 4);
+    ctx.quadraticCurveTo(x + s / 2, y + s / 2, x, y + s * 0.75);
+    ctx.quadraticCurveTo(x - s / 2, y + s / 2, x - s / 2, y + s / 4);
+    ctx.quadraticCurveTo(x - s / 2, y, x - s / 4, y);
+    ctx.quadraticCurveTo(x, y, x, y + s / 4);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#5a0f0f'; ctx.stroke();
+  }
+
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#7cc8ff');
+    g.addColorStop(1, '#d9f3ff');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    for (const c of clouds) {
+      const s = c.s;
+      ellipse(c.x, c.y, 40 * s, 16 * s, '#ffffffcc', null);
+      ellipse(c.x + 30 * s, c.y + 4 * s, 28 * s, 13 * s, '#ffffffcc', null);
+      ellipse(c.x - 28 * s, c.y + 5 * s, 24 * s, 11 * s, '#ffffffcc', null);
+    }
+  }
+
+  function drawPlatform(p) {
+    if (p.ground) {
+      ctx.fillStyle = '#7a4b25';
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = '#4fb84a';
+      ctx.fillRect(p.x, p.y, p.w, 10);
+      ctx.fillStyle = '#5f3a1b';
+      for (let x = 10; x < p.w; x += 60) ctx.fillRect(x, p.y + 22, 24, 4);
+      return;
+    }
+    ctx.fillStyle = '#8d5a2e';
+    ctx.fillRect(p.x, p.y + 4, p.w, p.h - 4);
+    ctx.fillStyle = '#62c94f';
+    ctx.fillRect(p.x, p.y, p.w, 7);
+    ctx.fillStyle = '#3f8a33';
+    ctx.fillRect(p.x, p.y + 7, p.w, 2);
+    ctx.strokeStyle = '#4a2c12';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
+  }
+
+  function drawSpike(s) {
+    const n = Math.ceil(s.w / 12);
+    for (let i = 0; i < n; i++) {
+      const sx = s.x + i * 12;
+      const ww = Math.min(12, s.x + s.w - sx);
+      ctx.beginPath();
+      ctx.moveTo(sx, s.y + 12);
+      ctx.lineTo(sx + ww / 2, s.y);
+      ctx.lineTo(sx + ww, s.y + 12);
+      ctx.closePath();
+      ctx.fillStyle = '#c9d1d9';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#5b6573';
+      ctx.stroke();
+    }
+  }
+
+  function drawCoin(c) {
+    const cx = c.x;
+    const cy = c.y + Math.sin(t / 12 + c.x) * 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd23f';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#b8860b';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+    ctx.strokeStyle = '#fff3a8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  function drawFrog() {
+    if (invuln > 0 && Math.floor(invuln / 6) % 2 === 0) return; // blink when invulnerable
+    const x = frog.x, y = frog.y;
+    const air = !frog.grounded;
+
+    // legs
+    const legY = air ? y + 20 : y + 21;
+    ellipse(x + 5, legY, 5, 3, '#3fae3f', '#2a7d2a', 1.5);
+    ellipse(x + FROG_W - 5, legY, 5, 3, '#3fae3f', '#2a7d2a', 1.5);
+
+    // body
+    ellipse(x + 14, y + 14, 13, 10, '#62d85a', '#2a7d2a', 2);
+    ellipse(x + 14, y + 17, 8, 5, '#b8f0a0', null);
+
+    // eyes
+    for (const ex of [x + 8, x + 20]) {
+      ellipse(ex, y + 6, 5, 5, '#ffffff', '#2a7d2a', 1.5);
+      ctx.beginPath();
+      ctx.arc(ex + face * 1.5, y + 6, 2.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#111';
+      ctx.fill();
+    }
+  }
+
+  function render() {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.save();
+    if (shake > 0) {
+      const amp = (shake / 12) * 4; // small, decaying
+      ctx.translate((Math.random() * 2 - 1) * amp, (Math.random() * 2 - 1) * amp);
+    }
+
+    drawBackground();
+    for (const p of platforms) drawPlatform(p);
+    for (const s of spikes) drawSpike(s);
+    for (const c of coins) if (!c.got) drawCoin(c);
+    if (frog) drawFrog();
+
+    // HUD
+    for (let i = 0; i < MAX_LIVES; i++) {
+      heart(26 + i * 28, 26, 22, i < lives ? '#ff4d5e' : '#5a5f66');
+    }
+    ctx.beginPath();
+    ctx.arc(W - 62, 26, 9, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd23f';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#b8860b';
+    ctx.stroke();
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#10202e';
+    const label = `${collected}/${WIN_COINS}`;
+    ctx.strokeText(label, W - 46, 27);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, W - 46, 27);
+
+    ctx.restore();
+  }
+
+  // ---------- Loop ----------
+  function loop(now) {
+    if (lastTime === null) lastTime = now;
+    const dt = Math.min(now - lastTime, 100);
+    lastTime = now;
+
+    if (state === 'play') {
+      acc += dt;
+      while (acc >= STEP && state === 'play') {
+        step();
+        acc -= STEP;
+      }
+    } else {
+      acc = 0;
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- Input: keyboard ----------
+  window.addEventListener('keydown', e => {
+    const code = e.code;
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) e.preventDefault();
+
+    if (!overlay.classList.contains('hidden')) {
+      if ((code === 'Enter' || code === 'Space') && !e.repeat) btn.click();
+      return;
+    }
+
+    switch (code) {
+      case 'ArrowLeft': case 'KeyA': keys.left = true; break;
+      case 'ArrowRight': case 'KeyD': keys.right = true; break;
+      case 'Space': case 'ArrowUp': case 'KeyW': jumpDown(); break;
+    }
+  });
+
+  window.addEventListener('keyup', e => {
+    switch (e.code) {
+      case 'ArrowLeft': case 'KeyA': keys.left = false; break;
+      case 'ArrowRight': case 'KeyD': keys.right = false; break;
+      case 'Space': case 'ArrowUp': case 'KeyW': jumpUp(); break;
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    keys.left = keys.right = false;
+    pad.left = pad.right = false;
+    jumpUp();
+  });
+
+  // ---------- Input: touch buttons ----------
+  function bindHold(el, onDown, onUp) {
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      el.classList.add('active');
+      onDown();
+    });
+    const up = () => { el.classList.remove('active'); onUp(); };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerleave', up);
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  bindHold(document.getElementById('padL'), () => pad.left = true, () => pad.left = false);
+  bindHold(document.getElementById('padR'), () => pad.right = true, () => pad.right = false);
+  bindHold(document.getElementById('padJ'), jumpDown, jumpUp);
+
+  // ---------- Init ----------
+  resetGame();
+  showOverlay(
+    'Frog Hop',
+    'Hop across the platforms, grab 10 coins, and dodge the spikes. You have 3 lives.<br><br>' +
+    'Keyboard: Arrows / A D to move, Space / W / Up to jump.<br>' +
+    'Phone: use the buttons below the game.',
+    'Start',
+    startGame
+  );
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
