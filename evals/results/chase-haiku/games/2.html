@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Run - Reach the Docks</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05060a; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+'use strict';
+
+/* ---------- canvas ---------- */
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let VW = 0, VH = 0;
+function resize() { VW = cv.width = innerWidth; VH = cv.height = innerHeight; }
+addEventListener('resize', resize);
+resize();
+
+/* ---------- world layout ---------- */
+const P = 310, ROAD = 110, BLK = P - ROAD, N = 22;      // grid pitch, road width, block size, blocks per side
+const LAND_END = N * P + ROAD;                          // 6930: land ends here, water begins
+const WATER = 420;
+const WORLD_W = LAND_END + WATER, WORLD_H = LAND_END;
+const PIER_ROW = 17, PIER_H = 70;                       // the pier extends from horizontal road row 17
+const PIER_Y0 = PIER_ROW * P + (ROAD - PIER_H) / 2, PIER_Y1 = PIER_Y0 + PIER_H;
+const PIER_X1 = WORLD_W - 40;
+const DOCK = { x: WORLD_W - 110, y: (PIER_Y0 + PIER_Y1) / 2 };   // the boat
+const START = { x: 2 * P + ROAD / 2, y: 2 * P + ROAD / 2 };
+
+/* ---------- tuning ---------- */
+const ACC = 300, MAXV = 430, BRAKE = 520, REV_ACC = 160, REV_MAX = 150;
+const GRIP = 13, GRIP_HB = 3;          // lateral grip: normal vs handbrake (lower = slide)
+const CAR_R = 13, COP_R = 14;
+const BOX_DIST = 150, BOX_SPEED = 140, BOX_TIME = 3;
+const DOCK_WIN = 85;
+const STEP = 1 / 60;
+
+/* ---------- colors ---------- */
+const ROAD_C = '#15171f', BLOCK_C = '#262a36', PARK_C = '#1c3327', WATER_C = '#0a1f33';
+const PIER_C = '#4a3a2a', PLANK_C = 'rgba(0,0,0,0.25)', DASH_C = 'rgba(230,200,90,0.35)';
+const SHADOW_C = 'rgba(0,0,0,0.4)', SKID_C = 'rgba(5,5,8,0.55)', WIN_C = '#ffd58a';
+const CAR_BODY = '#f2b33d', COP_BODY = '#eef1f6';
+
+/* ---------- helpers ---------- */
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+/* ---------- generate city (once; same city every run) ---------- */
+const blocks = [], bldgs = [], lamps = [];
+const water = [
+  { x: LAND_END, y: 0, w: WATER, h: PIER_Y0 },
+  { x: LAND_END, y: PIER_Y1, w: WATER, h: WORLD_H - PIER_Y1 }
+];
+const solids = water.slice();
+const ROOFS = ['#3b4157', '#343a4f', '#2e3445', '#454060', '#3d3a4a', '#4a4f63'];
+
+for (let i = 0; i < N; i++) {
+  for (let j = 0; j < N; j++) {
+    const bx = i * P + ROAD, by = j * P + ROAD;
+    const park = Math.random() < 0.2;
+    blocks.push({ x: bx, y: by, w: BLK, h: BLK, c: park ? PARK_C : BLOCK_C });
+    if (park || Math.random() < 0.12) continue;
+    const w = rnd(96, 170), h = rnd(96, 170);
+    const x = bx + rnd(4, BLK - w - 4), y = by + rnd(4, BLK - h - 4);
+    const wins = [];
+    const n = Math.floor(rnd(0, 7));
+    for (let k = 0; k < n; k++) wins.push([x + rnd(6, w - 12), y + rnd(6, h - 12)]);
+    bldgs.push({ x, y, w, h, c: ROOFS[Math.floor(Math.random() * ROOFS.length)], wins });
+    solids.push({ x, y, w, h });
+  }
+}
+for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) lamps.push({ x: i * P + ROAD / 2, y: j * P + ROAD / 2 });
+
+/* ---------- glow sprites (pre-rendered once) ---------- */
+function makeGlow(rgb, a) {
+  const s = 128, c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, `rgba(${rgb},${a})`);
+  gr.addColorStop(0.4, `rgba(${rgb},${a * 0.35})`);
+  gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, s, s);
+  return c;
+}
+const glowLamp = makeGlow('255,190,110', 0.5);
+const glowRed = makeGlow('255,40,40', 0.9);
+const glowBlue = makeGlow('60,130,255', 0.9);
+const glowHead = makeGlow('255,245,210', 0.7);
+const glowBoat = makeGlow('255,200,80', 0.6);
+
+/* ---------- minimap (pre-rendered once, 1 px = 10 world units) ---------- */
+const MS = 10;
+const mini = document.createElement('canvas');
+mini.width = Math.ceil(WORLD_W / MS);
+mini.height = Math.ceil(WORLD_H / MS);
+{
+  const mc = mini.getContext('2d');
+  mc.fillStyle = ROAD_C;
+  mc.fillRect(0, 0, mini.width, mini.height);
+  for (const b of blocks) { mc.fillStyle = b.c; mc.fillRect(b.x / MS, b.y / MS, b.w / MS, b.h / MS); }
+  for (const b of bldgs) { mc.fillStyle = b.c; mc.fillRect(b.x / MS, b.y / MS, b.w / MS, b.h / MS); }
+  mc.fillStyle = WATER_C;
+  for (const s of water) mc.fillRect(s.x / MS, s.y / MS, s.w / MS, s.h / MS);
+  mc.fillStyle = PIER_C;
+  mc.fillRect(LAND_END / MS, PIER_Y0 / MS, (PIER_X1 - LAND_END) / MS, PIER_H / MS);
+}
+
+/* ---------- input ---------- */
+const keys = Object.create(null);
+const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+addEventListener('keydown', e => {
+  if (GAME_KEYS.has(e.code)) e.preventDefault();
+  if (e.code === 'KeyR' && !e.repeat) resetRun();
+  keys[e.code] = true;
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+/* ---------- game state ---------- */
+let car, cops, startDist, halfway, boxedT, notBoxed, state, winT;
+let msgText = '', msgT = 0, shake = 0, t = 0;
+const cam = { x: 0, y: 0 };
+const SKN = 1200;                                  // skid mark ring buffer
+const skX = new Float32Array(SKN).fill(-1e9), skY = new Float32Array(SKN).fill(-1e9);
+let skHead = 0;
+
+function showMsg(text, dur) { msgText = text; msgT = dur; }
+
+function pointFree(x, y) {
+  if (x < 40 || y < 40 || x > LAND_END - 40 || y > WORLD_H - 40) return false;
+  for (const s of solids) {
+    if (x > s.x - 24 && x < s.x + s.w + 24 && y > s.y - 24 && y < s.y + s.h + 24) return false;
+  }
+  return true;
+}
+
+function makeCop(x, y) {
+  return {
+    x, y, vx: 0, vy: 0,
+    h: Math.atan2(car.y - y, car.x - x),
+    wob: 0, wt: 0, stun: 0, spin: 0,
+    sp: rnd(270, 310)
+  };
+}
+
+function spawnCop() {
+  for (let tries = 0; tries < 40; tries++) {
+    const a = rnd(0, Math.PI * 2), d = rnd(650, 900);
+    const x = car.x + Math.cos(a) * d, y = car.y + Math.sin(a) * d;
+    if (pointFree(x, y)) { cops.push(makeCop(x, y)); return; }
+  }
+}
+
+function resetRun() {
+  car = { x: START.x, y: START.y, vx: 0, vy: 0, h: 0, steer: 0, braking: false };
+  cops = [];
+  startDist = Math.hypot(DOCK.x - car.x, DOCK.y - car.y);
+  spawnCop();
+  spawnCop();
+  halfway = false;
+  boxedT = 0; notBoxed = 0;
+  state = 'play'; winT = 0;
+  cam.x = car.x; cam.y = car.y;
+  shake = 0;
+  skHead = 0; skX.fill(-1e9); skY.fill(-1e9);
+}
+
+function bust() {
+  resetRun();
+  showMsg('BUSTED!', 1.6);
+}
+
+/* ---------- physics helpers ---------- */
+// Circle vs axis-aligned box. Returns impact speed (0 if no hit).
+function hitBox(o, r, s) {
+  const x0 = s.x, y0 = s.y, x1 = s.x + s.w, y1 = s.y + s.h;
+  if (o.x < x0 - r || o.x > x1 + r || o.y < y0 - r || o.y > y1 + r) return 0;
+  const cx = clamp(o.x, x0, x1), cy = clamp(o.y, y0, y1);
+  const dx = o.x - cx, dy = o.y - cy, d2 = dx * dx + dy * dy;
+  if (d2 >= r * r) return 0;
+  let nx, ny, pen;
+  if (d2 > 1e-6) {
+    const d = Math.sqrt(d2);
+    nx = dx / d; ny = dy / d; pen = r - d;
+  } else {
+    const l = o.x - x0, rr = x1 - o.x, tt = o.y - y0, b = y1 - o.y;
+    const m = Math.min(l, rr, tt, b);
+    if (m === l) { nx = -1; ny = 0; pen = l + r; }
+    else if (m === rr) { nx = 1; ny = 0; pen = rr + r; }
+    else if (m === tt) { nx = 0; ny = -1; pen = tt + r; }
+    else { nx = 0; ny = 1; pen = b + r; }
+  }
+  o.x += nx * pen; o.y += ny * pen;
+  const vn = o.vx * nx + o.vy * ny;
+  if (vn < 0) {
+    o.vx -= nx * vn * 1.3;   // bounce with a little restitution
+    o.vy -= ny * vn * 1.3;
+    return -vn;
+  }
+  return 0;
+}
+
+// Circle vs circle with equal masses. Returns closing speed.
+function pushCircles(a, ra, b, rb) {
+  const dx = b.x - a.x, dy = b.y - a.y, R = ra + rb, d2 = dx * dx + dy * dy;
+  if (d2 >= R * R || d2 < 1e-6) return 0;
+  const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, pen = (R - d) * 0.5;
+  a.x -= nx * pen; a.y -= ny * pen;
+  b.x += nx * pen; b.y += ny * pen;
+  const ap = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+  if (ap > 0) {
+    a.vx -= nx * ap * 0.6; a.vy -= ny * ap * 0.6;
+    b.vx += nx * ap * 0.6; b.vy += ny * ap * 0.6;
+  }
+  return ap;
+}
+
+function clampWorld(o, r) {
+  if (o.x < r) { o.x = r; o.vx = Math.abs(o.vx) * 0.3; }
+  else if (o.x > WORLD_W - r) { o.x = WORLD_W - r; o.vx = -Math.abs(o.vx) * 0.3; }
+  if (o.y < r) { o.y = r; o.vy = Math.abs(o.vy) * 0.3; }
+  else if (o.y > WORLD_H - r) { o.y = WORLD_H - r; o.vy = -Math.abs(o.vy) * 0.3; }
+}
+
+function stunCop(c, secs) {
+  c.stun = secs;
+  c.spin = (Math.random() < 0.5 ? -1 : 1) * rnd(6, 11);
+}
+
+/* ---------- player car ---------- */
+function updatePlayer(dt) {
+  const up = keys.KeyW || keys.ArrowUp, dn = keys.KeyS || keys.ArrowDown;
+  const lf = keys.KeyA || keys.ArrowLeft, rt = keys.KeyD || keys.ArrowRight;
+  const hb = !!keys.Space;
+  const fx = Math.cos(car.h), fy = Math.sin(car.h), rx = -fy, ry = fx;
+
+  // split velocity into forward / lateral (car frame)
+  let vf = car.vx * fx + car.vy * fy;
+  let vl = car.vx * rx + car.vy * ry;
+
+  // smoothed steering input
+  const st = (rt ? 1 : 0) - (lf ? 1 : 0);
+  car.steer += (st - car.steer) * Math.min(1, dt * 9);
+
+  // throttle / brake / reverse
+  car.braking = false;
+  if (up) {
+    if (vf < -10) { vf += BRAKE * dt; car.braking = true; }
+    else vf += ACC * dt * Math.max(0, 1 - vf / MAXV);
+  } else if (dn) {
+    if (vf > 10) { vf -= BRAKE * dt; car.braking = true; }
+    else vf -= REV_ACC * dt * Math.max(0, 1 + vf / REV_MAX);
+  } else {
+    vf *= Math.exp(-0.35 * dt);            // coasting drag
+  }
+
+  // handbrake: locks rear wheels (slows) and kills lateral grip (slides)
+  if (hb) { vf *= Math.exp(-0.9 * dt); car.braking = true; }
+  vl *= Math.exp(-(hb ? GRIP_HB : GRIP) * dt);
+
+  // rebuild world velocity, then turn (heading change leaves slip behind as inertia)
+  car.vx = fx * vf + rx * vl;
+  car.vy = fy * vf + ry * vl;
+
+  const sp = Math.abs(vf);
+  const dir = vf < -5 ? -1 : 1;
+  const rate = 3.0 * Math.min(1, sp / 160) * (1 - 0.22 * Math.min(1, sp / MAXV));
+  car.h += car.steer * rate * dir * dt;
+
+  car.x += car.vx * dt;
+  car.y += car.vy * dt;
+
+  let imp = 0;
+  for (const s of solids) {
+    const r = hitBox(car, CAR_R, s);
+    if (r > imp) imp = r;
+  }
+  if (imp > 120) shake = Math.max(shake, Math.min(9, imp / 45));
+  clampWorld(car, CAR_R);
+
+  // skid marks while sliding
+  if (hb && sp > 60 && Math.abs(vl) > 50) {
+    const bx = car.x - fx * 12, by = car.y - fy * 12;
+    skX[skHead] = bx + rx * 8; skY[skHead] = by + ry * 8; skHead = (skHead + 1) % SKN;
+    skX[skHead] = bx - rx * 8; skY[skHead] = by - ry * 8; skHead = (skHead + 1) % SKN;
+  }
+}
+
+/* ---------- cops: dumb, wobbly, crash-prone ---------- */
+function updateCops(dt) {
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    c.wt -= dt;
+    if (c.wt <= 0) { c.wob = rnd(-0.9, 0.9); c.wt = rnd(0.4, 1.0); }
+
+    let want = 0;
+    if (c.stun > 0) {
+      c.stun -= dt;
+      c.h += c.spin * dt;                  // dizzy spin
+    } else {
+      const ang = Math.atan2(car.y - c.y, car.x - c.x) + c.wob;
+      let da = ang - c.h;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      c.h += clamp(da, -2.2 * dt, 2.2 * dt);
+      want = c.sp;
+    }
+
+    const a = Math.min(1, dt * 3.5);
+    c.vx += (Math.cos(c.h) * want - c.vx) * a;
+    c.vy += (Math.sin(c.h) * want - c.vy) * a;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+
+    let imp = 0;
+    for (const s of solids) {
+      const r = hitBox(c, COP_R, s);
+      if (r > imp) imp = r;
+    }
+    if (imp > 110) stunCop(c, rnd(0.9, 1.7));   // crashed into something
+    clampWorld(c, COP_R);
+  }
+
+  // cop <-> player and cop <-> cop
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    if (pushCircles(car, CAR_R, c, COP_R) > 140 && c.stun <= 0) stunCop(c, rnd(1, 1.6));
+    for (let j = i + 1; j < cops.length; j++) {
+      const d = cops[j];
+      if (pushCircles(c, COP_R, d, COP_R) > 140) {
+        stunCop(c, rnd(0.8, 1.4));
+        stunCop(d, rnd(0.8, 1.4));
+      }
+    }
+  }
+}
+
+/* ---------- main update (fixed step) ---------- */
+function update(dt) {
+  t += dt;
+  msgT = Math.max(0, msgT - dt);
+  shake = Math.max(0, shake - dt * 20);
+
+  if (state === 'won') {
+    winT -= dt;
+    if (winT <= 0) resetRun();
+    return;
+  }
+
+  updatePlayer(dt);
+  updateCops(dt);
+
+  const dd = Math.hypot(DOCK.x - car.x, DOCK.y - car.y);
+
+  // halfway: 2 more cops (cap 4 total)
+  if (!halfway && dd <= startDist * 0.5) {
+    halfway = true;
+    const n = Math.min(2, 4 - cops.length);
+    for (let k = 0; k < n; k++) spawnCop();
+    showMsg('HALFWAY! BACKUP IS COMING', 2.5);
+  }
+
+  // win
+  if (dd < DOCK_WIN) {
+    state = 'won';
+    winT = 3.5;
+    showMsg('YOU MADE IT!', 3.5);
+    return;
+  }
+
+  // boxed in: 2+ cops close and the car is basically stopped, for 3 s
+  let near = 0;
+  for (const c of cops) if (Math.hypot(c.x - car.x, c.y - car.y) < BOX_DIST) near++;
+  const spd = Math.hypot(car.vx, car.vy);
+  if (near >= 2 && spd < BOX_SPEED) {
+    notBoxed = 0;
+    boxedT += dt;
+    if (boxedT >= BOX_TIME) { bust(); return; }
+  } else {
+    notBoxed += dt;
+    if (notBoxed > 0.25) boxedT = 0;           // brief breaks forgiven
+  }
+
+  // camera: follow with slight look-ahead
+  cam.x += (car.x + car.vx * 0.25 - cam.x) * Math.min(1, dt * 6);
+  cam.y += (car.y + car.vy * 0.25 - cam.y) * Math.min(1, dt * 6);
+}
+
+/* ---------- drawing helpers ---------- */
+function drawCar(x, y, h, body, brake) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(h);
+  ctx.fillStyle = SHADOW_C;
+  ctx.fillRect(-14, -6, 34, 18);
+  ctx.fillStyle = body;
+  ctx.fillRect(-17, -9, 34, 18);
+  ctx.fillStyle = '#141a26';
+  ctx.fillRect(4, -7, 8, 14);                 // windshield
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(-8, -7, 11, 14);               // roof
+  ctx.fillStyle = '#fff3c4';
+  ctx.fillRect(15, -7, 3, 4);                 // headlights
+  ctx.fillRect(15, 3, 3, 4);
+  ctx.fillStyle = brake ? '#ff3b3b' : '#7a1717';
+  ctx.fillRect(-17, -7, 2, 4);                // tail lights
+  ctx.fillRect(-17, 3, 2, 4);
+  ctx.restore();
+}
+
+function copRedOn(i) { return ((Math.floor(t * 8) + i) & 1) === 0; }
+
+function drawCop(c, i) {
+  drawCar(c.x, c.y, c.h, COP_BODY, false);
+  const redOn = copRedOn(i);
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.rotate(c.h);
+  ctx.fillStyle = redOn ? '#ff2626' : '#4a1010';
+  ctx.fillRect(-5, -11, 10, 8);
+  ctx.fillStyle = redOn ? '#1f3fff' : '#10204a';
+  ctx.fillRect(-5, 3, 10, 8);
+  ctx.restore();
+}
+
+function drawBoat() {
+  ctx.save();
+  ctx.translate(DOCK.x, DOCK.y);
+  ctx.fillStyle = '#d6dee8';
+  ctx.beginPath();
+  ctx.moveTo(-58, -19); ctx.lineTo(40, -19); ctx.lineTo(62, 0); ctx.lineTo(40, 19); ctx.lineTo(-58, 19);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#8a2f2f';
+  ctx.fillRect(-58, -4, 98, 8);
+  ctx.fillStyle = '#3a4150';
+  ctx.fillRect(-30, -11, 28, 22);
+  ctx.fillStyle = '#9fd3ff';
+  ctx.fillRect(-26, -8, 8, 6);
+  ctx.fillRect(-14, -8, 8, 6);
+  ctx.restore();
+}
+
+/* Edge arrow + distance when the boat is off-screen; ring when on-screen */
+function drawBoatMarker(camX, camY) {
+  const sx = DOCK.x - camX, sy = DOCK.y - camY, m = 34;
+  if (sx > m && sx < VW - m && sy > m && sy < VH - m) {
+    ctx.strokeStyle = '#ffd24a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 34 + Math.sin(t * 6) * 3, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+  const cx = VW / 2, cy = VH / 2, dx = sx - cx, dy = sy - cy;
+  const tx = Math.abs(dx) > 1e-3 ? (VW / 2 - m) / Math.abs(dx) : Infinity;
+  const ty = Math.abs(dy) > 1e-3 ? (VH / 2 - m) / Math.abs(dy) : Infinity;
+  const k = Math.min(tx, ty);
+  const ax = cx + dx * k, ay = cy + dy * k, ang = Math.atan2(dy, dx);
+  const dm = Math.round(Math.hypot(DOCK.x - car.x, DOCK.y - car.y) / 8);
+
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(ang);
+  ctx.fillStyle = '#ffd24a';
+  ctx.beginPath();
+  ctx.moveTo(14, 0); ctx.lineTo(-10, -10); ctx.lineTo(-10, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  const lx = ax - Math.cos(ang) * 30, ly = ay - Math.sin(ang) * 30;
+  ctx.fillText('DOCKS ' + dm + ' m', lx, ly + 1);
+  ctx.fillStyle = '#ffd24a';
+  ctx.fillText('DOCKS ' + dm + ' m', lx, ly);
+}
+
+/* ---------- render ---------- */
+function render() {
+  const sh = shake;
+  const camX = Math.round(cam.x - VW / 2 + rnd(-sh, sh));
+  const camY = Math.round(cam.y - VH / 2 + rnd(-sh, sh));
+  const x0 = camX - 20, y0 = camY - 20, x1 = camX + VW + 20, y1 = camY + VH + 20;
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = ROAD_C;
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.setTransform(1, 0, 0, 1, -camX, -camY);
+
+  // blocks (sidewalks / parks)
+  for (const b of blocks) {
+    if (b.x > x1 || b.x + b.w < x0 || b.y > y1 || b.y + b.h < y0) continue;
+    ctx.fillStyle = b.c;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+  }
+
+  // water + pier
+  ctx.fillStyle = WATER_C;
+  for (const s of water) {
+    if (s.x > x1 || s.x + s.w < x0 || s.y > y1 || s.y + s.h < y0) continue;
+    ctx.fillRect(s.x, s.y, s.w, s.h);
+  }
+  ctx.fillStyle = PIER_C;
+  ctx.fillRect(LAND_END, PIER_Y0, PIER_X1 - LAND_END, PIER_H);
+  ctx.fillStyle = PLANK_C;
+  for (let x = LAND_END; x < PIER_X1; x += 16) ctx.fillRect(x, PIER_Y0, 2, PIER_H);
+
+  // lane dashes (skipped at intersections and on the pier row)
+  ctx.fillStyle = DASH_C;
+  const dashBottom = Math.min(y1, WORLD_H);
+  for (let i = 0; i <= N; i++) {
+    const cx = i * P + ROAD / 2;
+    if (cx < x0 || cx > x1) continue;
+    for (let y = Math.floor(y0 / 40) * 40; y < dashBottom; y += 40) {
+      if (y < 0) continue;
+      if (((y % P) + P) % P < ROAD) continue;
+      ctx.fillRect(cx - 1.5, y, 3, 20);
+    }
+  }
+  const dashRight = Math.min(x1, LAND_END);
+  for (let j = 0; j <= N; j++) {
+    if (j === PIER_ROW) continue;
+    const cy = j * P + ROAD / 2;
+    if (cy < y0 || cy > y1) continue;
+    for (let x = Math.floor(x0 / 40) * 40; x < dashRight; x += 40) {
+      if (x < 0) continue;
+      if (((x % P) + P) % P < ROAD) continue;
+      ctx.fillRect(x, cy - 1.5, 20, 3);
+    }
+  }
+
+  // skid marks
+  ctx.fillStyle = SKID_C;
+  for (let k = 0; k < SKN; k++) {
+    const sx = skX[k], sy = skY[k];
+    if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
+    ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+  }
+
+  // buildings (culled)
+  for (const b of bldgs) {
+    if (b.x > x1 || b.x + b.w < x0 || b.y > y1 || b.y + b.h < y0) continue;
+    ctx.fillStyle = SHADOW_C;
+    ctx.fillRect(b.x + 6, b.y + 6, b.w, b.h);
+    ctx.fillStyle = b.c;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = WIN_C;
+    for (const w of b.wins) ctx.fillRect(w[0], w[1], 4, 4);
+  }
+
+  drawBoat();
+
+  // cars
+  drawCar(car.x, car.y, car.h, CAR_BODY, car.braking);
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
+    drawCop(c, i);
+  }
+
+  // additive glows: lamps, boat beacon, cop lights, headlights
+  ctx.globalCompositeOperation = 'lighter';
+  for (const L of lamps) {
+    if (L.x < x0 || L.x > x1 || L.y < y0 || L.y > y1) continue;
+    ctx.drawImage(glowLamp, L.x - 44, L.y - 44, 88, 88);
+  }
+  const pulse = 1 + 0.15 * Math.sin(t * 4);
+  ctx.drawImage(glowBoat, DOCK.x - 80 * pulse, DOCK.y - 80 * pulse, 160 * pulse, 160 * pulse);
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    const px = -Math.sin(c.h) * 7, py = Math.cos(c.h) * 7;
+    const redOn = copRedOn(i);
+    const g = redOn ? glowRed : glowBlue;
+    const ox = redOn ? -px : px, oy = redOn ? -py : py;
+    ctx.drawImage(g, c.x + ox - 46, c.y + oy - 46, 92, 92);
+  }
+  const hx = car.x + Math.cos(car.h) * 20, hy = car.y + Math.sin(car.h) * 20;
+  ctx.drawImage(glowHead, hx - 40, hy - 40, 80, 80);
+  ctx.globalCompositeOperation = 'source-over';
+
+  /* ----- HUD (screen space) ----- */
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  // minimap (top-right) with camera view box
+  const MW = Math.min(190, VW * 0.22), MH = MW * WORLD_H / WORLD_W;
+  const mx = VW - MW - 14, my = 14, k = MW / WORLD_W;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(mx - 4, my - 4, MW + 8, MH + 8);
+  ctx.drawImage(mini, mx, my, MW, MH);
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(mx + camX * k, my + camY * k, VW * k, VH * k);
+  const dot = (x, y, s, col) => { ctx.fillStyle = col; ctx.fillRect(mx + x * k - s / 2, my + y * k - s / 2, s, s); };
+  dot(DOCK.x, DOCK.y, 6, '#ffd24a');
+  for (let i = 0; i < cops.length; i++) dot(cops[i].x, cops[i].y, 4, copRedOn(i) ? '#ff4040' : '#4a8cff');
+  dot(car.x, car.y, 5, '#ffffff');
+
+  // boat locator (always visible)
+  drawBoatMarker(camX, camY);
+
+  // top-left readouts
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const dm = Math.round(Math.hypot(DOCK.x - car.x, DOCK.y - car.y) / 8);
+  const lines = ['COPS ' + cops.length + '/4', 'DOCKS ' + dm + ' m'];
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(10, 10, 150, 52);
+  ctx.fillStyle = '#e8ecf4';
+  lines.forEach((s, i) => ctx.fillText(s, 20, 18 + i * 20));
+
+  // boxed-in meter
+  if (boxedT > 0) {
+    const w = 260, bx = (VW - w) / 2, by = VH - 70;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(bx - 6, by - 26, w + 12, 40);
+    ctx.fillStyle = '#ff4040';
+    ctx.fillRect(bx, by - 18, w * Math.min(1, boxedT / BOX_TIME), 12);
+    ctx.fillStyle = '#ffd0d0';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BOXED IN!', VW / 2, by + 2);
+  }
+
+  // center message
+  if (msgT > 0) {
+    ctx.globalAlpha = Math.min(1, msgT * 2);
+    ctx.font = 'bold ' + Math.round(Math.min(56, VW / 14)) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillText(msgText, VW / 2 + 3, VH * 0.32 + 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(msgText, VW / 2, VH * 0.32);
+    ctx.globalAlpha = 1;
+  }
+
+  // controls hint
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = 'rgba(220,225,235,0.55)';
+  ctx.fillText('WASD / Arrows: drive   Space: handbrake   R: restart', 14, VH - 10);
+}
+
+/* ---------- loop ---------- */
+resetRun();
+let last = performance.now(), acc = 0;
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.1) dt = 0.1;
+  acc += dt;
+  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>

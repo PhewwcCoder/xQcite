@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Night Run</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<script>
+(() => {
+"use strict";
+
+// ---------- world layout ----------
+const CELL = 400, ROAD_HALF = 60;           // roads are 120px wide, centred on multiples of 400
+const COLS = 9, WORLD = CELL * COLS;        // 3600 x 3600
+const WATER_X = 8 * CELL + ROAD_HALF;       // 3260: water starts here (east edge)
+const DOCK = { x0: 3000, y0: 1400, x1: WATER_X, y1: 1800 };
+const BOAT = { x: 3290, y: 1600 };          // moored boat = the goal
+const WIN_R = 120;                          // how close the car centre must get
+const START = { x: 400, y: 3200, a: -Math.PI / 2 };
+
+// ---------- tuning ----------
+const PL = { r: 15, maxSpeed: 440, accel: 320, brake: 420, maxRev: 160,
+             drag: 0.35, grip: 9, slideGrip: 1.3, turn: 2.9 };
+const COP_R = 15, COP_TURN = 2.6, COP_ACCEL = 180, COP_FAR = 340, COP_NEAR = 240;
+const BOX_TIME = 3.0;                       // seconds pinned by cops before busted
+
+// ---------- helpers ----------
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const hyp = Math.hypot;
+const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
+
+// ---------- canvas ----------
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const lightC = document.createElement('canvas');
+const lctx = lightC.getContext('2d');
+let W = 0, H = 0;
+function resize() {
+  W = cv.width = lightC.width = window.innerWidth;
+  H = cv.height = lightC.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- map generation ----------
+const OBS = [];     // solid rectangles (buildings, water, world edge)
+const BUILD = [];
+
+function intersectsDock(r) {
+  return !(r.x1 < DOCK.x0 - 20 || r.x0 > DOCK.x1 + 20 || r.y1 < DOCK.y0 - 20 || r.y0 > DOCK.y1 + 20);
+}
+function addBuilding(x0, y0, x1, y1) {
+  const r = { x0, y0, x1, y1 };
+  if (x1 > WATER_X - 10 || intersectsDock(r)) return;
+  BUILD.push(r);
+  OBS.push(r);
+}
+for (let col = 0; col < COLS - 1; col++) {
+  for (let row = 0; row < COLS; row++) {
+    const ox = col * CELL + ROAD_HALF, oy = row * CELL + ROAD_HALF;
+    const w = CELL - 2 * ROAD_HALF;           // 280 interior
+    const roll = Math.random();
+    if (roll < 0.15) continue;                 // open plaza
+    if (roll < 0.6) {
+      addBuilding(ox + rnd(0, 25), oy + rnd(0, 25), ox + w - rnd(0, 25), oy + w - rnd(0, 25));
+    } else if (Math.random() < 0.5) {          // two blocks side by side
+      const mid = w * rnd(0.4, 0.6);
+      addBuilding(ox, oy + rnd(0, 15), ox + mid - 10, oy + w - rnd(0, 15));
+      addBuilding(ox + mid + 10, oy + rnd(0, 15), ox + w, oy + w - rnd(0, 15));
+    } else {                                   // two blocks stacked
+      const mid = w * rnd(0.4, 0.6);
+      addBuilding(ox + rnd(0, 15), oy, ox + w - rnd(0, 15), oy + mid - 10);
+      addBuilding(ox + rnd(0, 15), oy + mid + 10, ox + w - rnd(0, 15), oy + w);
+    }
+  }
+}
+// world edges + water as solid obstacles
+const EDGE = 200;
+OBS.push({ x0: -EDGE, y0: -EDGE, x1: 0, y1: WORLD + EDGE });
+OBS.push({ x0: WORLD, y0: -EDGE, x1: WORLD + EDGE, y1: WORLD + EDGE });
+OBS.push({ x0: -EDGE, y0: -EDGE, x1: WORLD + EDGE, y1: 0 });
+OBS.push({ x0: -EDGE, y0: WORLD, x1: WORLD + EDGE, y1: WORLD + EDGE });
+OBS.push({ x0: WATER_X, y0: 0, x1: WORLD, y1: WORLD });
+
+// ---------- pre-render the static map once ----------
+const MAP = document.createElement('canvas');
+MAP.width = MAP.height = WORLD;
+const m = MAP.getContext('2d');
+
+m.fillStyle = '#1b2026';                       // ground / plazas
+m.fillRect(0, 0, WORLD, WORLD);
+
+m.fillStyle = '#2a2f37';                       // roads
+for (let k = 0; k <= COLS; k++) {
+  const p = k * CELL - ROAD_HALF;
+  m.fillRect(p, 0, ROAD_HALF * 2, WORLD);
+  m.fillRect(0, p, WORLD, ROAD_HALF * 2);
+}
+m.strokeStyle = 'rgba(232,193,90,0.35)';       // centre dashes
+m.lineWidth = 2;
+m.setLineDash([16, 18]);
+for (let k = 1; k < COLS; k++) {
+  m.beginPath(); m.moveTo(k * CELL, 0); m.lineTo(k * CELL, WORLD); m.stroke();
+  m.beginPath(); m.moveTo(0, k * CELL); m.lineTo(WORLD, k * CELL); m.stroke();
+}
+m.setLineDash([]);
+
+// dock (planks)
+m.fillStyle = '#4a3d2f';
+m.fillRect(DOCK.x0, DOCK.y0, DOCK.x1 - DOCK.x0, DOCK.y1 - DOCK.y0);
+m.strokeStyle = 'rgba(0,0,0,0.25)';
+m.lineWidth = 1;
+for (let y = DOCK.y0; y < DOCK.y1; y += 16) {
+  m.beginPath(); m.moveTo(DOCK.x0, y); m.lineTo(DOCK.x1, y); m.stroke();
+}
+
+// buildings: dark roofs with some rooftop lights and vents
+for (const b of BUILD) {
+  const w = b.x1 - b.x0, h = b.y1 - b.y0;
+  m.fillStyle = '#0c0f14';
+  m.fillRect(b.x0, b.y0, w, h);
+  m.fillStyle = '#242b35';
+  m.fillRect(b.x0 + 4, b.y0 + 4, w - 8, h - 8);
+  const n = 3 + Math.floor(Math.random() * 5);
+  for (let i = 0; i < n; i++) {
+    const x = b.x0 + 14 + Math.random() * (w - 36);
+    const y = b.y0 + 14 + Math.random() * (h - 36);
+    m.fillStyle = Math.random() < 0.5 ? '#ffd27a' : '#161b22';
+    m.fillRect(x, y, 10, 10);
+  }
+}
+
+// water
+m.fillStyle = '#0b2740';
+m.fillRect(WATER_X, 0, WORLD - WATER_X, WORLD);
+m.fillStyle = 'rgba(200,230,250,0.25)';        // shoreline foam
+m.fillRect(WATER_X - 3, 0, 3, WORLD);
+m.strokeStyle = 'rgba(140,200,240,0.12)';
+for (let i = 0; i < 300; i++) {
+  const x = rnd(WATER_X + 10, WORLD - 40), y = rnd(0, WORLD), len = rnd(10, 30);
+  m.beginPath(); m.moveTo(x, y); m.lineTo(x + len, y); m.stroke();
+}
+
+// minimap copy (pre-scaled once so it's cheap every frame)
+const MM = 180;
+const MINI = document.createElement('canvas');
+MINI.width = MINI.height = MM;
+MINI.getContext('2d').drawImage(MAP, 0, 0, WORLD, WORLD, 0, 0, MM, MM);
+
+// ---------- game state ----------
+let P = null;               // player car {x,y,a,vx,vy}
+let cops = [];
+let extra = false;          // have the two extra cops spawned yet?
+let state = 'play';         // 'play' | 'busted' | 'won'
+let stateT = 0;
+let boxed = 0;
+let startDist = 1;
+let skids = [];
+let brakeOn = false;
+let msg = '', msgT = 0;
+let T = 0;
+let camX_ = 0, camY_ = 0;
+const keys = {};
+
+function flash(text, secs) { msg = text; msgT = secs; }
+function distBoat() { return hyp(P.x - BOAT.x, P.y - BOAT.y); }
+
+function hitsObs(x, y, r) {
+  for (const o of OBS) {
+    const cx = clamp(x, o.x0, o.x1), cy = clamp(y, o.y0, o.y1);
+    const dx = x - cx, dy = y - cy;
+    if (dx * dx + dy * dy < r * r) return true;
+  }
+  return false;
+}
+
+// Pushes entity e (circle rad) out of rectangle o. Returns impact speed into it (0 if none).
+function collideRect(e, rad, o, rest) {
+  const cx = clamp(e.x, o.x0, o.x1), cy = clamp(e.y, o.y0, o.y1);
+  const dx = e.x - cx, dy = e.y - cy;
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= rad * rad) return 0;
+  let nx, ny, push;
+  if (d2 < 1e-6) {
+    const L = e.x - o.x0, R = o.x1 - e.x, T0 = e.y - o.y0, B = o.y1 - e.y;
+    const mn = Math.min(L, R, T0, B);
+    if (mn === L) { nx = -1; ny = 0; }
+    else if (mn === R) { nx = 1; ny = 0; }
+    else if (mn === T0) { nx = 0; ny = -1; }
+    else { nx = 0; ny = 1; }
+    push = mn + rad;
+  } else {
+    const d = Math.sqrt(d2);
+    nx = dx / d; ny = dy / d;
+    push = rad - d;
+  }
+  e.x += nx * push; e.y += ny * push;
+  const vn = e.vx * nx + e.vy * ny;
+  if (vn < 0) {
+    e.vx -= (1 + rest) * vn * nx;
+    e.vy -= (1 + rest) * vn * ny;
+    return -vn;
+  }
+  return 0;
+}
+
+function spawnCop() {
+  for (let t = 0; t < 80; t++) {
+    const ang = rnd(0, Math.PI * 2), d = rnd(650, 900);
+    const x = P.x + Math.cos(ang) * d, y = P.y + Math.sin(ang) * d;
+    if (x < 60 || y < 60 || x > WATER_X - 60 || y > WORLD - 60) continue;
+    if (hitsObs(x, y, COP_R + 6)) continue;
+    cops.push({ x, y, a: Math.atan2(P.y - y, P.x - x), speed: 0, vx: 0, vy: 0,
+                kx: 0, ky: 0, dazed: 0, wob: rnd(0, 10) });
+    return;
+  }
+}
+
+function resetGame() {
+  P = { x: START.x, y: START.y, a: START.a, vx: 0, vy: 0 };
+  cops = [];
+  extra = false;
+  state = 'play';
+  stateT = 0;
+  boxed = 0;
+  skids = [];
+  startDist = hyp(START.x - BOAT.x, START.y - BOAT.y);
+  spawnCop();
+  spawnCop();
+  const c = camTarget();
+  camX_ = c.x; camY_ = c.y;
+  flash('Get to the boat!', 2.5);
+}
+
+// ---------- input ----------
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyR') resetGame();
+  if (e.code === 'Space' && state === 'won') resetGame();
+});
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+// ---------- player car physics ----------
+function stepPlayer(dt, steer, gas, brk, hb) {
+  const fx = Math.cos(P.a), fy = Math.sin(P.a), rx = -fy, ry = fx;
+  let f = P.vx * fx + P.vy * fy;      // forward speed
+  let l = P.vx * rx + P.vy * ry;      // sideways speed
+
+  if (gas) f += PL.accel * dt * Math.max(0, 1 - f / PL.maxSpeed);
+  if (brk) {
+    if (f > 10) f -= PL.brake * dt;
+    else if (f > -PL.maxRev) f -= PL.accel * 0.5 * dt;
+  }
+  f *= Math.max(0, 1 - PL.drag * dt);
+  if (hb) f *= Math.max(0, 1 - 1.0 * dt);           // handbrake scrubs speed
+
+  // grip: lateral speed bleeds off fast normally, slowly with handbrake -> slide
+  l *= Math.exp(-(hb ? PL.slideGrip : PL.grip) * dt);
+
+  P.vx = fx * f + rx * l;
+  P.vy = fy * f + ry * l;
+
+  const sp = Math.abs(f);
+  const amt = Math.min(1, sp / 110) * (1 - 0.25 * Math.min(1, sp / PL.maxSpeed));
+  const dir = f < -5 ? -1 : 1;
+  P.a += steer * PL.turn * (hb ? 1.3 : 1) * amt * dir * dt;
+
+  P.x += P.vx * dt;
+  P.y += P.vy * dt;
+  for (const o of OBS) collideRect(P, PL.r, o, 0.25);
+}
+
+// ---------- update ----------
+function update(dt) {
+  T += dt;
+  if (msgT > 0) msgT -= dt;
+
+  if (state === 'busted') { stateT += dt; if (stateT > 1.3) resetGame(); return; }
+  if (state === 'won')    { stateT += dt; if (stateT > 3.5) resetGame(); return; }
+
+  const up = keys.ArrowUp || keys.KeyW;
+  const down = keys.ArrowDown || keys.KeyS;
+  const left = keys.ArrowLeft || keys.KeyA;
+  const right = keys.ArrowRight || keys.KeyD;
+  const hb = !!keys.Space;
+  const steer = (right ? 1 : 0) - (left ? 1 : 0);
+  brakeOn = down || hb;
+
+  stepPlayer(dt, steer, up, down, hb);
+
+  // cops
+  for (const c of cops) {
+    if (c.dazed > 0) {
+      c.dazed -= dt;
+      c.speed = approach(c.speed, 0, 600 * dt);
+    } else {
+      const tx = P.x + P.vx * 0.4, ty = P.y + P.vy * 0.4;     // lead the target a little
+      const want = Math.atan2(ty - c.y, tx - c.x) + Math.sin(T * 1.7 + c.wob) * 0.2; // sloppy steering
+      const diff = wrap(want - c.a);
+      const mt = COP_TURN * dt;
+      c.a += clamp(diff, -mt, mt);
+      const dist = hyp(P.x - c.x, P.y - c.y);
+      const vmax = dist < 180 ? COP_NEAR : COP_FAR;
+      c.speed = approach(c.speed, vmax, COP_ACCEL * dt);
+    }
+    c.vx = Math.cos(c.a) * c.speed + c.kx;
+    c.vy = Math.sin(c.a) * c.speed + c.ky;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+
+    let imp = 0;
+    for (const o of OBS) {
+      const k = collideRect(c, COP_R, o, 0.1);
+      if (k > imp) imp = k;
+    }
+    if (imp > 0) {                       // dumb cops: they crash into things and get dazed
+      c.speed *= 0.35;
+      if (imp > 110) { c.dazed = 0.9; c.speed = 0; c.kx = 0; c.ky = 0; }
+    }
+    c.kx *= Math.exp(-4 * dt);
+    c.ky *= Math.exp(-4 * dt);
+  }
+
+  // cop vs cop
+  for (let i = 0; i < cops.length; i++) {
+    for (let j = i + 1; j < cops.length; j++) {
+      const a = cops[i], b = cops[j];
+      const dx = b.x - a.x, dy = b.y - a.y, d = hyp(dx, dy), min = 2 * COP_R;
+      if (d < min && d > 0.01) {
+        const ov = (min - d) * 0.5, nx = dx / d, ny = dy / d;
+        a.x -= nx * ov; a.y -= ny * ov;
+        b.x += nx * ov; b.y += ny * ov;
+      }
+    }
+  }
+
+  // player vs cops (ramming)
+  let contact = false;
+  for (const c of cops) {
+    const dx = P.x - c.x, dy = P.y - c.y, d = hyp(dx, dy), min = PL.r + COP_R;
+    if (d < min + 3) contact = true;
+    if (d < min && d > 0.01) {
+      const nx = dx / d, ny = dy / d, ov = min - d;
+      P.x += nx * ov * 0.5; P.y += ny * ov * 0.5;
+      c.x -= nx * ov * 0.5; c.y -= ny * ov * 0.5;
+      const vn = (P.vx - c.vx) * nx + (P.vy - c.vy) * ny;
+      if (vn < 0) {
+        const s = -vn;
+        P.vx += nx * s * 0.25; P.vy += ny * s * 0.25;
+        c.kx -= nx * s * 0.8; c.ky -= ny * s * 0.8;
+        if (s > 180) { c.dazed = 0.6; c.speed = 0; }
+      }
+    }
+  }
+
+  // boxed in: touching a cop while (nearly) stopped
+  const spd = hyp(P.vx, P.vy);
+  if (contact && spd < 60) boxed += dt;
+  else boxed = Math.max(0, boxed - dt * 1.5);
+  if (boxed >= BOX_TIME) { state = 'busted'; stateT = 0; return; }
+
+  // halfway: two more cops
+  const prog = 1 - distBoat() / startDist;
+  if (!extra && prog >= 0.5) {
+    extra = true;
+    spawnCop();
+    spawnCop();
+    flash('Two more cops!', 2.5);
+  }
+
+  // skid marks when sliding
+  const fx = Math.cos(P.a), fy = Math.sin(P.a);
+  const latSpd = Math.abs(-fy * P.vx + fx * P.vy);
+  if (spd > 100 && (hb || latSpd > 140)) {
+    for (const side of [-1, 1]) {
+      skids.push({ x: P.x - fx * 14 - fy * 9 * side, y: P.y - fy * 14 + fx * 9 * side, t: T });
+    }
+  }
+  while (skids.length && (T - skids[0].t > 14 || skids.length > 1500)) skids.shift();
+
+  // reached the boat
+  if (distBoat() < WIN_R) { state = 'won'; stateT = 0; }
+}
+
+// ---------- camera ----------
+function camTarget() {
+  return {
+    x: W >= WORLD ? (WORLD - W) / 2 : clamp(P.x - W / 2, 0, WORLD - W),
+    y: H >= WORLD ? (WORLD - H) / 2 : clamp(P.y - H / 2, 0, WORLD - H)
+  };
+}
+function updateCam(dt) {
+  const t = camTarget();
+  camX_ += (t.x - camX_) * Math.min(1, dt * 7);
+  camY_ += (t.y - camY_) * Math.min(1, dt * 7);
+}
+
+// ---------- drawing ----------
+function drawCar(x, y, a, isCop, brake, phase) {
+  ctx.save();
+  ctx.translate(x - camX_, y - camY_);
+  ctx.rotate(a);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(-16, -8, 34, 18);                       // shadow
+  ctx.fillStyle = isCop ? '#f2f4f8' : '#ff8a2b';
+  ctx.fillRect(-17, -9, 34, 18);
+  if (isCop) { ctx.fillStyle = '#14181f'; ctx.fillRect(-17, -1.5, 34, 3); }
+  ctx.fillStyle = '#1a2230';
+  ctx.fillRect(3, -7, 8, 14);                          // windshield
+  ctx.fillStyle = '#fff6c8';
+  ctx.fillRect(15, -8, 3, 4);
+  ctx.fillRect(15, 4, 3, 4);                           // headlights
+  ctx.fillStyle = brake ? '#ff2a2a' : '#7a1010';
+  ctx.fillRect(-17, -8, 2.5, 4);
+  ctx.fillRect(-17, 4, 2.5, 4);                        // tail lights
+  if (isCop) {
+    const red = phase === 0;
+    ctx.fillStyle = red ? '#ff2626' : '#1e6bff';
+    ctx.fillRect(-4, -5, 4, 10);
+    ctx.fillStyle = red ? '#1e6bff' : '#ff2626';
+    ctx.fillRect(0, -5, 4, 10);
+  }
+  ctx.restore();
+}
+
+function drawBoat() {
+  const bx = BOAT.x - camX_, by = BOAT.y - camY_;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(bx - 15, by - 43, 34, 90);
+  ctx.fillStyle = '#e8edf3';
+  ctx.fillRect(bx - 17, by - 45, 34, 90);
+  ctx.fillStyle = '#2a3340';
+  ctx.fillRect(bx - 10, by - 18, 20, 36);
+  ctx.fillStyle = '#2fe07a';
+  ctx.fillRect(bx - 17, by - 45, 3, 90);
+}
+
+function holeAt(x, y, r, a) {
+  const g = lctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(0,0,0,${a})`);
+  g.addColorStop(0.55, `rgba(0,0,0,${a * 0.6})`);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  lctx.fillStyle = g;
+  lctx.beginPath();
+  lctx.arc(x, y, r, 0, Math.PI * 2);
+  lctx.fill();
+}
+
+function glowAt(x, y, r, rgb, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb},${a})`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawNight() {
+  // darken everything, then cut holes for headlights and cop/boat areas
+  lctx.setTransform(1, 0, 0, 1, 0, 0);
+  lctx.globalCompositeOperation = 'source-over';
+  lctx.clearRect(0, 0, W, H);
+  lctx.fillStyle = 'rgba(2,4,14,0.74)';
+  lctx.fillRect(0, 0, W, H);
+  lctx.globalCompositeOperation = 'destination-out';
+
+  const px = P.x - camX_, py = P.y - camY_;
+  const fx = Math.cos(P.a), fy = Math.sin(P.a);
+  holeAt(px + fx * 70, py + fy * 70, 270, 1);     // headlight reach
+  holeAt(px, py, 100, 1);
+  for (const c of cops) holeAt(c.x - camX_, c.y - camY_, 110, 0.8);
+  holeAt(BOAT.x - camX_, BOAT.y - camY_, 120, 0.7);
+
+  lctx.globalCompositeOperation = 'source-over';
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(lightC, 0, 0);
+
+  // coloured police glow + boat beacon
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    const red = (Math.floor(T * 8) + i) % 2 === 0;
+    glowAt(c.x - camX_, c.y - camY_, 150, red ? '255,40,40' : '40,110,255', 0.32);
+  }
+  const pulse = 0.8 + 0.2 * Math.sin(T * 3);
+  glowAt(BOAT.x - camX_, BOAT.y - camY_, 130 * pulse, '47,224,122', 0.25);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawBoatArrow() {
+  const bx = BOAT.x - camX_, by = BOAT.y - camY_;
+  const mg = 60;
+  if (bx > mg && bx < W - mg && by > mg && by < H - mg) return;
+  const cx0 = W / 2, cy0 = H / 2;
+  const ang = Math.atan2(by - cy0, bx - cx0);
+  const cs = Math.cos(ang), sn = Math.sin(ang);
+  const tx = Math.abs(cs) > 1e-6 ? (W / 2 - mg) / Math.abs(cs) : Infinity;
+  const ty = Math.abs(sn) > 1e-6 ? (H / 2 - mg) / Math.abs(sn) : Infinity;
+  const t = Math.min(tx, ty);
+  const ex = cx0 + cs * t, ey = cy0 + sn * t;
+  ctx.save();
+  ctx.translate(ex, ey);
+  ctx.rotate(ang);
+  ctx.fillStyle = '#2fe07a';
+  ctx.beginPath();
+  ctx.moveTo(18, 0); ctx.lineTo(-10, -12); ctx.lineTo(-10, 12); ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#2fe07a';
+  ctx.font = 'bold 14px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText(Math.round(distBoat() / 7.5) + ' m', ex, ey + 30);
+}
+
+function drawMinimap() {
+  const mx = W - MM - 16, my = H - MM - 16;
+  const s = MM / WORLD;
+  ctx.drawImage(MINI, mx, my);
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(mx, my, MM, MM);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.strokeRect(mx + camX_ * s, my + camY_ * s, Math.min(W, WORLD) * s, Math.min(H, WORLD) * s);
+  // route line player -> boat
+  ctx.strokeStyle = 'rgba(47,224,122,0.6)';
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(mx + P.x * s, my + P.y * s);
+  ctx.lineTo(mx + BOAT.x * s, my + BOAT.y * s);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#2fe07a';
+  ctx.beginPath(); ctx.arc(mx + BOAT.x * s, my + BOAT.y * s, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff4040';
+  for (const c of cops) { ctx.beginPath(); ctx.arc(mx + c.x * s, my + c.y * s, 3, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(mx + P.x * s, my + P.y * s, 4, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawHUD() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.textBaseline = 'alphabetic';
+
+  // top-left panel
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(14, 14, 210, 70);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 16px Arial';
+  ctx.textAlign = 'left';
+  ctx.fillText('BOAT  ' + Math.round(distBoat() / 7.5) + ' m', 26, 40);
+  ctx.fillText('COPS  ' + cops.length + ' / 4', 26, 66);
+
+  drawMinimap();
+
+  // boxed-in meter
+  if (boxed > 0.01 && state === 'play') {
+    const bw = 240, bx = W / 2 - bw / 2, by = H - 100;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(bx, by, bw, 18);
+    ctx.fillStyle = '#ff3b3b';
+    ctx.fillRect(bx, by, bw * clamp(boxed / BOX_TIME, 0, 1), 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('BOXED IN!', W / 2, by - 6);
+  }
+
+  // timed message
+  if (msgT > 0 && msg) {
+    ctx.globalAlpha = Math.min(1, msgT);
+    ctx.fillStyle = '#ffd27a';
+    ctx.font = 'bold 28px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(msg, W / 2, H * 0.2);
+    ctx.globalAlpha = 1;
+  }
+
+  // controls hint for the first few seconds
+  if (T < 10 && state === 'play') {
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.font = '15px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('Arrows / WASD drive   ·   Space handbrake (slide!)   ·   R restart', W / 2, H - 22);
+  }
+
+  drawBoatArrow();
+
+  if (state === 'busted') {
+    ctx.fillStyle = 'rgba(160,0,0,' + Math.min(0.45, stateT * 0.6) + ')';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 72px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('BUSTED', W / 2, H / 2);
+    ctx.font = '20px Arial';
+    ctx.fillText('back to the car...', W / 2, H / 2 + 40);
+  }
+  if (state === 'won') {
+    ctx.fillStyle = 'rgba(0,90,40,0.35)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 72px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('YOU MADE IT', W / 2, H / 2);
+    ctx.font = '20px Arial';
+    ctx.fillText('SPACE or R to go again', W / 2, H / 2 + 40);
+  }
+}
+
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#050608';
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(MAP, -camX_, -camY_);
+
+  ctx.fillStyle = 'rgba(5,5,8,0.5)';
+  for (const s of skids) ctx.fillRect(s.x - camX_, s.y - camY_, 3, 3);
+
+  drawBoat();
+  const phase = Math.floor(T * 8) % 2;
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    drawCar(c.x, c.y, c.a, true, false, (phase + i) % 2);
+  }
+  drawCar(P.x, P.y, P.a, false, brakeOn, 0);
+
+  drawNight();
+  drawHUD();
+}
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  update(dt);
+  updateCam(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+resetGame();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

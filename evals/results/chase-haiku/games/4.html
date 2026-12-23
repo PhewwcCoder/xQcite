@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Chase - Get to the Boat</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07080c; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+(function () {
+"use strict";
+
+// ---------- canvas ----------
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0;
+function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
+window.addEventListener("resize", resize);
+resize();
+
+// ---------- constants ----------
+const P = 300;             // block pitch (road centre to road centre)
+const ROAD = 110;          // road width
+const NC = 12;             // grid cells per side
+const WORLD = NC * P;      // 3600 px square city
+const START = { x: 600, y: 600 };
+const BOAT = { x: 3345, y: 1800 };
+const WATER = { x: 3300, y: 1200, w: 300, h: 1200 };   // solid, cars and cops can't enter
+const DOCK  = { x: 3000, y: 1200, w: 300, h: 1200 };   // drivable planks
+const WIN_R = 130;
+const CAR_LEN = 40, CAR_WID = 22, CAR_R = 17, COP_R = 17;
+const PLAYER_MAX = 430, PLAYER_ACC = 380;
+const COP_ACC = 260;
+const MAX_COPS = 4;
+const BOXED_TIME = 3.0;
+const STEP = 1 / 60;
+
+// ---------- helpers ----------
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+function wrapAng(a) {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function aabb(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+// circle vs axis-aligned rect; returns push-out info or null
+function circleRect(x, y, r, o) {
+  const cx = x < o.x ? o.x : (x > o.x + o.w ? o.x + o.w : x);
+  const cy = y < o.y ? o.y : (y > o.y + o.h ? o.y + o.h : y);
+  const dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+  if (d2 >= r * r) return null;
+  if (d2 > 1e-6) { const d = Math.sqrt(d2); return { nx: dx / d, ny: dy / d, pen: r - d }; }
+  // centre is inside the rect: push out through the nearest side
+  const l = x - o.x, rt = o.x + o.w - x, t = y - o.y, b = o.y + o.h - y;
+  const m = Math.min(l, rt, t, b);
+  if (m === l)  return { nx: -1, ny: 0, pen: l + r };
+  if (m === rt) return { nx: 1,  ny: 0, pen: rt + r };
+  if (m === t)  return { nx: 0,  ny: -1, pen: t + r };
+  return { nx: 0, ny: 1, pen: b + r };
+}
+
+// ---------- pre-rendered glow sprites (cheap light halos) ----------
+function makeGlow(r, g, b, size) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const x = c.getContext("2d");
+  const gr = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gr.addColorStop(0, `rgba(${r},${g},${b},0.9)`);
+  gr.addColorStop(0.35, `rgba(${r},${g},${b},0.35)`);
+  gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  x.fillStyle = gr;
+  x.fillRect(0, 0, size, size);
+  return c;
+}
+const GLOW_RED  = makeGlow(255, 40, 40, 128);
+const GLOW_BLUE = makeGlow(50, 110, 255, 128);
+const GLOW_WARM = makeGlow(255, 170, 90, 128);
+const GLOW_HEAD = makeGlow(255, 240, 200, 96);
+
+// ---------- city generation (seeded, same layout every run) ----------
+const rand = mulberry32(20261223);
+const blocks = [];
+const buildings = [];
+const containers = [];
+const obstacles = [WATER];
+const BUILD_COLORS = ["#1c2130", "#242a3a", "#1a2030", "#2a2634", "#1f2a2b"];
+
+function addBuilding(x, y, w, h) {
+  const b = { x, y, w, h, c: BUILD_COLORS[Math.floor(rand() * BUILD_COLORS.length)], dots: [] };
+  const n = Math.floor(rand() * 8);
+  for (let i = 0; i < n; i++) {
+    b.dots.push({
+      x: x + 6 + Math.floor(rand() * Math.max(1, w - 14)),
+      y: y + 6 + Math.floor(rand() * Math.max(1, h - 14)),
+      c: rand() < 0.6 ? "#ffd98a" : "#8fd3ff"
+    });
+  }
+  buildings.push(b);
+  obstacles.push(b);
+}
+
+for (let cy = 0; cy < NC; cy++) {
+  for (let cx = 0; cx < NC; cx++) {
+    if (cx >= 10 && cy >= 4 && cy <= 7) continue;      // dock land (cx 10) and water (cx 11)
+    const bx = cx * P + ROAD / 2, by = cy * P + ROAD / 2;
+    const bw = P - ROAD, bh = P - ROAD;
+    blocks.push({ x: bx, y: by, w: bw, h: bh });
+    if (rand() < 0.15) continue;                        // open lot
+    const m = 6, gap = 14;
+    if (rand() < 0.5) {
+      const avail = bw - 2 * m - gap;
+      const w1 = avail * (0.35 + rand() * 0.3), w2 = avail - w1;
+      addBuilding(bx + m, by + m, w1, bh - 2 * m);
+      addBuilding(bx + m + w1 + gap, by + m, w2, bh - 2 * m);
+    } else {
+      const ins = rand() * 14;
+      addBuilding(bx + m + ins, by + m + ins * 0.5, bw - 2 * m - ins, bh - 2 * m - ins);
+    }
+  }
+}
+
+// a few containers parked on the roads as extra obstacles
+for (let i = 0; i < 16; i++) {
+  const k = 1 + Math.floor(rand() * (NC - 2));
+  const t = rand() * WORLD;
+  const o = rand() < 0.5
+    ? { x: t - 30, y: k * P - 11, w: 60, h: 22 }
+    : { x: k * P - 11, y: t - 30, w: 22, h: 60 };
+  if (Math.hypot(o.x - START.x, o.y - START.y) < 260) continue;
+  if (o.x < 0 || o.y < 0 || o.x + o.w > WORLD || o.y + o.h > WORLD) continue;
+  if (obstacles.some(q => aabb(q, o))) continue;
+  o.c = ["#7a3b2e", "#2e5a7a", "#6b6b2e", "#4a4f5c"][Math.floor(rand() * 4)];
+  containers.push(o);
+  obstacles.push(o);
+}
+
+// ---------- state ----------
+const keys = { up: false, down: false, left: false, right: false, hb: false };
+const player = { x: START.x, y: START.y, vx: 0, vy: 0, a: 0, touch: 0 };
+const cops = [];
+const sparks = [];
+const marks = [];                 // flat list of skid segments: x1,y1,x2,y2
+const lastRear = [{ x: 0, y: 0, ok: false }, { x: 0, y: 0, ok: false }];
+const cam = { x: START.x, y: START.y };
+const ents = [];
+let state = "playing";            // "playing" | "won"
+let winT = 0;
+let msg = "", msgT = 0, msgColor = "#fff";
+let flashT = 0;
+let boxT = 0;
+let halfway = false;
+let initDist = 1;
+let T = 0;
+
+function showMsg(text, dur, color) { msg = text; msgT = dur; msgColor = color || "#fff"; }
+
+// ---------- car physics (shared by player and cops) ----------
+// inp: { throttle 0..1, brake 0..1, steer -1..1, hb bool }
+function stepCar(c, inp, dt, maxF, acc) {
+  // 1. turn the heading first, using the forward speed from last frame
+  let fx = Math.cos(c.a), fy = Math.sin(c.a);
+  const vf0 = c.vx * fx + c.vy * fy;
+  const hb = !!inp.hb;
+  const spd = Math.min(1, Math.abs(vf0) / 160);
+  const dir = vf0 >= 0 ? 1 : -1;
+  c.a += (hb ? 3.4 : 2.6) * spd * dir * (inp.steer || 0) * dt;
+
+  // 2. split world velocity into forward and sideways parts on the new heading
+  fx = Math.cos(c.a); fy = Math.sin(c.a);
+  const rx = -fy, ry = fx;
+  let vf = c.vx * fx + c.vy * fy;
+  let vl = c.vx * rx + c.vy * ry;
+
+  // 3. engine, brakes, rolling resistance
+  if (inp.throttle > 0) {
+    if (vf < 0) vf += 600 * dt;
+    else if (vf < maxF) vf = Math.min(maxF, vf + acc * dt);
+  } else if (inp.brake > 0) {
+    if (vf > 10) vf = Math.max(0, vf - 700 * dt);
+    else vf = Math.max(-160, vf - 260 * dt);
+  } else {
+    const roll = 90 * dt;
+    vf = vf > 0 ? Math.max(0, vf - roll) : Math.min(0, vf + roll);
+  }
+  if (hb) vf *= Math.max(0, 1 - 0.5 * dt);
+
+  // 4. sideways grip: normal grip snaps the car onto its heading;
+  //    handbrake drops it so the rear steps out and the car slides
+  vl *= Math.exp(-(hb ? 4.0 : 18) * dt);
+
+  c.vx = fx * vf + rx * vl;
+  c.vy = fy * vf + ry * vl;
+  c.x += c.vx * dt;
+  c.y += c.vy * dt;
+}
+
+// push car out of solid obstacles and the world edge; returns hardest impact speed
+function collideWorld(c, rad) {
+  let maxImp = 0;
+  for (const o of obstacles) {
+    const h = circleRect(c.x, c.y, rad, o);
+    if (!h) continue;
+    c.x += h.nx * h.pen;
+    c.y += h.ny * h.pen;
+    const vn = c.vx * h.nx + c.vy * h.ny;
+    if (vn < 0) {
+      if (-vn > maxImp) maxImp = -vn;
+      c.vx -= vn * h.nx;
+      c.vy -= vn * h.ny;
+      c.vx *= 0.92;
+      c.vy *= 0.92;
+    }
+  }
+  if (c.x < rad)          { if (c.vx < 0) { maxImp = Math.max(maxImp, -c.vx); c.vx = 0; } c.x = rad; }
+  if (c.x > WORLD - rad)  { if (c.vx > 0) { maxImp = Math.max(maxImp, c.vx);  c.vx = 0; } c.x = WORLD - rad; }
+  if (c.y < rad)          { if (c.vy < 0) { maxImp = Math.max(maxImp, -c.vy); c.vy = 0; } c.y = rad; }
+  if (c.y > WORLD - rad)  { if (c.vy > 0) { maxImp = Math.max(maxImp, c.vy);  c.vy = 0; } c.y = WORLD - rad; }
+  return maxImp;
+}
+
+// ---------- cops ----------
+function blockedAt(x, y, r) {
+  for (const o of obstacles) if (circleRect(x, y, r, o)) return true;
+  return false;
+}
+function findSpot(cx, cy, rmin, rmax) {
+  let x = cx, y = cy;
+  for (let i = 0; i < 60; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = rmin + Math.random() * (rmax - rmin);
+    x = clamp(cx + Math.cos(ang) * r, 40, WORLD - 40);
+    y = clamp(cy + Math.sin(ang) * r, 40, WORLD - 40);
+    if (!blockedAt(x, y, COP_R + 6)) return { x, y };
+  }
+  return { x, y };
+}
+function spawnCop() {
+  if (cops.length >= MAX_COPS) return false;
+  const p = findSpot(player.x, player.y, 450, 650);
+  cops.push({
+    x: p.x, y: p.y, vx: 0, vy: 0,
+    a: Math.atan2(player.y - p.y, player.x - p.x),
+    max: 360 + Math.random() * 40,
+    stun: 0, stunSteer: 0, stuckT: 0, unstuck: 0, uSteer: 1,
+    phase: Math.random() * 2
+  });
+  return true;
+}
+function copInput(c) {
+  if (c.stun > 0) return { throttle: 0, brake: 0, steer: c.stunSteer, hb: false };
+  if (c.unstuck > 0) return { throttle: 0, brake: 1, steer: c.uSteer, hb: false };
+  const tx = player.x + player.vx * 0.5, ty = player.y + player.vy * 0.5;
+  const diff = wrapAng(Math.atan2(ty - c.y, tx - c.x) - c.a);
+  const ad = Math.abs(diff);
+  const sp = Math.hypot(c.vx, c.vy);
+  const rev = ad >= 2.3;                       // target is behind: reverse, and flip steering
+  return {
+    throttle: rev ? 0 : 1,
+    brake: rev ? 1 : 0,
+    steer: clamp(diff * 2.2, -1, 1) * (rev ? -1 : 1),
+    hb: ad > 1.2 && sp > 200
+  };
+}
+
+// cars and cops push each other apart; also counts cops touching the player
+function separate() {
+  player.touch = 0;
+  ents.length = 0;
+  ents.push(player);
+  for (const c of cops) ents.push(c);
+  const n = ents.length;
+  const MIN = CAR_R * 2;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const a = ents[i], b = ents[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy);
+      if (i === 0 && d < MIN + 3) player.touch++;
+      if (d < MIN && d > 1e-4) {
+        const nx = dx / d, ny = dy / d, pen = (MIN - d) * 0.5;
+        a.x -= nx * pen; a.y -= ny * pen;
+        b.x += nx * pen; b.y += ny * pen;
+        const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (vn < 0) {
+          const imp = vn * 0.5;
+          a.vx += nx * imp; a.vy += ny * imp;
+          b.vx -= nx * imp; b.vy -= ny * imp;
+        }
+      }
+    }
+  }
+}
+
+// ---------- effects ----------
+function spark(x, y, n) {
+  for (let i = 0; i < n && sparks.length < 80; i++) {
+    sparks.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 260,
+      vy: (Math.random() - 0.5) * 260,
+      life: 0.25 + Math.random() * 0.25
+    });
+  }
+}
+function updateSparks(dt) {
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.life -= dt;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.vx *= 0.9;
+    s.vy *= 0.9;
+    if (s.life <= 0) sparks.splice(i, 1);
+  }
+}
+function updateMarks() {
+  const fx = Math.cos(player.a), fy = Math.sin(player.a), rx = -fy, ry = fx;
+  const vf = player.vx * fx + player.vy * fy;
+  const vl = player.vx * rx + player.vy * ry;
+  const sliding = Math.abs(vl) > 110 && Math.abs(vf) > 120;
+  for (let s = 0; s < 2; s++) {
+    const side = s === 0 ? -1 : 1;
+    const x = player.x - fx * 15 + rx * side * 8;
+    const y = player.y - fy * 15 + ry * side * 8;
+    const L = lastRear[s];
+    if (sliding && L.ok) marks.push(L.x, L.y, x, y);
+    L.x = x; L.y = y; L.ok = sliding;
+  }
+  if (marks.length > 2400) marks.splice(0, marks.length - 2400);
+}
+
+// ---------- run flow ----------
+function reset() {
+  player.x = START.x; player.y = START.y;
+  player.vx = 0; player.vy = 0;
+  player.a = Math.atan2(BOAT.y - START.y, BOAT.x - START.x);
+  player.touch = 0;
+  cops.length = 0;
+  spawnCop();
+  spawnCop();
+  sparks.length = 0;
+  marks.length = 0;
+  lastRear[0].ok = false;
+  lastRear[1].ok = false;
+  boxT = 0;
+  halfway = false;
+  state = "playing";
+  initDist = Math.hypot(BOAT.x - START.x, BOAT.y - START.y);
+  cam.x = player.x; cam.y = player.y;
+}
+function bust() {
+  reset();
+  flashT = 0.45;
+  showMsg("BUSTED - back to the start", 1.6, "#ff5a5a");
+}
+
+function update(dt) {
+  T += dt;
+  if (msgT > 0) msgT -= dt;
+  if (flashT > 0) flashT -= dt;
+  updateSparks(dt);
+
+  if (state === "won") {
+    winT -= dt;
+    if (winT <= 0) reset();
+    return;
+  }
+
+  const inp = {
+    throttle: keys.up ? 1 : 0,
+    brake: keys.down ? 1 : 0,
+    steer: (keys.right ? 1 : 0) - (keys.left ? 1 : 0),
+    hb: !!keys.hb
+  };
+  stepCar(player, inp, dt, PLAYER_MAX, PLAYER_ACC);
+  collideWorld(player, CAR_R);
+
+  for (const c of cops) {
+    if (c.stun > 0) c.stun -= dt;
+    if (c.unstuck > 0) c.unstuck -= dt;
+    const sp = Math.hypot(c.vx, c.vy);
+    if (c.stun <= 0 && c.unstuck <= 0 && sp < 25) {
+      c.stuckT += dt;
+      if (c.stuckT > 1) {
+        c.unstuck = 0.8;
+        c.uSteer = Math.random() < 0.5 ? -1 : 1;
+        c.stuckT = 0;
+      }
+    } else {
+      c.stuckT = 0;
+    }
+    stepCar(c, copInput(c), dt, c.max, COP_ACC);
+    const imp = collideWorld(c, COP_R);
+    if (imp > 200 && c.stun <= 0) {     // hard crash: cop is dazed for a moment
+      c.stun = 1.0;
+      c.stunSteer = Math.random() < 0.5 ? -1 : 1;
+      spark(c.x, c.y, 14);
+    }
+  }
+
+  separate();
+  updateMarks();
+
+  // boxed in = two or more cops touching, or one touching while the car is basically stopped
+  const spd = Math.hypot(player.vx, player.vy);
+  const boxed = player.touch >= 2 || (player.touch >= 1 && spd < 90);
+  boxT = boxed ? boxT + dt : 0;
+  if (boxT >= BOXED_TIME) { bust(); return; }
+
+  const dWin = Math.hypot(BOAT.x - player.x, BOAT.y - player.y);
+  if (dWin < WIN_R) {
+    state = "won";
+    winT = 2.5;
+    showMsg("BOAT REACHED - YOU'RE AWAY", 2.5, "#7cff9b");
+    return;
+  }
+  if (!halfway && dWin <= initDist * 0.5) {
+    halfway = true;
+    spawnCop();
+    spawnCop();
+    showMsg("BACKUP INCOMING - 2 more units", 2.5, "#ff6b6b");
+  }
+}
+
+// ---------- input ----------
+const KEYMAP = {
+  ArrowUp: "up", KeyW: "up",
+  ArrowDown: "down", KeyS: "down",
+  ArrowLeft: "left", KeyA: "left",
+  ArrowRight: "right", KeyD: "right",
+  Space: "hb"
+};
+window.addEventListener("keydown", e => {
+  const k = KEYMAP[e.code];
+  if (k) { keys[k] = true; e.preventDefault(); }
+  if (e.code === "KeyR" && !e.repeat) reset();
+});
+window.addEventListener("keyup", e => {
+  const k = KEYMAP[e.code];
+  if (k) keys[k] = false;
+});
+window.addEventListener("blur", () => {
+  for (const k in keys) keys[k] = false;
+});
+
+// ---------- drawing ----------
+function drawCar(c, cop) {
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.rotate(c.a);
+  // shadow
+  ctx.fillStyle = "rgba(0,0,0,0.5)";
+  ctx.fillRect(-CAR_LEN / 2 + 3, -CAR_WID / 2 + 4, CAR_LEN, CAR_WID);
+  // body
+  ctx.fillStyle = cop ? "#1c2233" : "#e6e1d3";
+  ctx.fillRect(-CAR_LEN / 2, -CAR_WID / 2, CAR_LEN, CAR_WID);
+  // windscreen (front is +x)
+  ctx.fillStyle = "rgba(10,16,26,0.9)";
+  ctx.fillRect(2, -CAR_WID / 2 + 3, CAR_LEN * 0.25, CAR_WID - 6);
+  if (cop) {
+    ctx.fillStyle = "rgba(216,221,232,0.7)";
+    ctx.fillRect(-CAR_LEN / 2, -2, CAR_LEN, 4);
+    const f = Math.floor((T + c.phase) * 9) % 2;
+    ctx.fillStyle = f ? "#ff2a2a" : "#2a6bff";
+    ctx.fillRect(-5, -9, 10, 9);
+    ctx.fillStyle = f ? "#2a6bff" : "#ff2a2a";
+    ctx.fillRect(-5, 0, 10, 9);
+    ctx.fillStyle = "#0b0e14";
+    ctx.fillRect(-5, -1, 10, 1);
+  } else {
+    ctx.fillStyle = "#fff6d0";
+    ctx.fillRect(CAR_LEN / 2 - 2, -CAR_WID / 2 + 3, 3, 5);
+    ctx.fillRect(CAR_LEN / 2 - 2, CAR_WID / 2 - 8, 3, 5);
+  }
+  ctx.restore();
+}
+
+function panel(x, y, w, h) {
+  ctx.fillStyle = "rgba(5,8,14,0.6)";
+  ctx.fillRect(x, y, w, h);
+}
+
+function render(ox, oy) {
+  // ---- world layer ----
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#07080c";
+  ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(1, 0, 0, 1, ox, oy);
+  const vx0 = -ox - 80, vy0 = -oy - 80, vx1 = vx0 + W + 160, vy1 = vy0 + H + 160;
+
+  // road surface
+  ctx.fillStyle = "#15171e";
+  ctx.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+
+  // lane dashes (drawn under blocks, so they only show on roads)
+  ctx.fillStyle = "#3b3f4a";
+  for (let k = 0; k <= NC; k++) {
+    const x = k * P, y = k * P;
+    if (x >= vx0 && x <= vx1) {
+      for (let yy = Math.max(0, vy0); yy < Math.min(WORLD, vy1); yy += 44) ctx.fillRect(x - 2, yy, 4, 22);
+    }
+    if (y >= vy0 && y <= vy1) {
+      for (let xx = Math.max(0, vx0); xx < Math.min(WORLD, vx1); xx += 44) ctx.fillRect(xx, y - 2, 22, 4);
+    }
+  }
+
+  // sidewalks / block ground
+  ctx.fillStyle = "#22252e";
+  for (const b of blocks) {
+    if (b.x < vx1 && b.x + b.w > vx0 && b.y < vy1 && b.y + b.h > vy0) ctx.fillRect(b.x, b.y, b.w, b.h);
+  }
+
+  // dock planks, water and waves
+  ctx.fillStyle = "#3b2f24";
+  ctx.fillRect(DOCK.x, DOCK.y, DOCK.w, DOCK.h);
+  ctx.fillStyle = "#2b2118";
+  for (let x = DOCK.x; x < DOCK.x + DOCK.w; x += 22) ctx.fillRect(x, DOCK.y, 2, DOCK.h);
+  ctx.fillStyle = "#0c1d30";
+  ctx.fillRect(WATER.x, WATER.y, WATER.w, WATER.h);
+  ctx.fillStyle = "rgba(120,170,220,0.12)";
+  for (let i = 0; i < 14; i++) {
+    const y = WATER.y + ((i * 97 + T * 18) % WATER.h);
+    ctx.fillRect(WATER.x + ((i * 53) % 200), y, 40, 2);
+  }
+
+  // street lamps at intersections (additive glow pools)
+  ctx.globalCompositeOperation = "lighter";
+  for (let ky = 0; ky <= NC; ky++) {
+    for (let kx = 0; kx <= NC; kx++) {
+      const x = kx * P, y = ky * P;
+      if (x < vx0 - 80 || x > vx1 + 80 || y < vy0 - 80 || y > vy1 + 80) continue;
+      ctx.globalAlpha = 0.35;
+      ctx.drawImage(GLOW_WARM, x - 60, y - 60, 120, 120);
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  // buildings
+  for (const b of buildings) {
+    if (b.x >= vx1 || b.x + b.w <= vx0 || b.y >= vy1 || b.y + b.h <= vy0) continue;
+    ctx.fillStyle = b.c;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = "rgba(255,255,255,0.06)";
+    ctx.fillRect(b.x, b.y, b.w, 2);
+    ctx.fillRect(b.x, b.y, 2, b.h);
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillRect(b.x + b.w - 3, b.y, 3, b.h);
+    ctx.fillRect(b.x, b.y + b.h - 3, b.w, 3);
+    for (const d of b.dots) {
+      ctx.fillStyle = d.c;
+      ctx.fillRect(d.x, d.y, 4, 5);
+    }
+  }
+
+  // containers
+  for (const o of containers) {
+    if (o.x >= vx1 || o.x + o.w <= vx0 || o.y >= vy1 || o.y + o.h <= vy0) continue;
+    ctx.fillStyle = o.c;
+    ctx.fillRect(o.x, o.y, o.w, o.h);
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    ctx.fillRect(o.x + 2, o.y + 2, o.w - 4, 3);
+  }
+
+  // skid marks
+  if (marks.length) {
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < marks.length; i += 4) {
+      ctx.moveTo(marks[i], marks[i + 1]);
+      ctx.lineTo(marks[i + 2], marks[i + 3]);
+    }
+    ctx.stroke();
+  }
+
+  // boat with pulsing ring (always the target)
+  const pulse = 0.5 + 0.5 * Math.sin(T * 4);
+  ctx.strokeStyle = `rgba(124,255,155,${0.35 + 0.35 * pulse})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(BOAT.x, BOAT.y, 52 + 6 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#e8ecf2";
+  ctx.beginPath();
+  ctx.moveTo(BOAT.x - 38, BOAT.y - 15);
+  ctx.lineTo(BOAT.x + 30, BOAT.y - 15);
+  ctx.lineTo(BOAT.x + 46, BOAT.y);
+  ctx.lineTo(BOAT.x + 30, BOAT.y + 15);
+  ctx.lineTo(BOAT.x - 38, BOAT.y + 15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#2a3550";
+  ctx.fillRect(BOAT.x - 20, BOAT.y - 9, 30, 18);
+
+  // cops
+  for (const c of cops) drawCar(c, true);
+  // player
+  drawCar(player, false);
+
+  // light halos: cop lights alternate red/blue, player headlights
+  ctx.globalCompositeOperation = "lighter";
+  for (const c of cops) {
+    const f = Math.floor((T + c.phase) * 9) % 2;
+    const g = f ? GLOW_RED : GLOW_BLUE;
+    ctx.drawImage(g, c.x - 70, c.y - 70, 140, 140);
+  }
+  const hx = player.x + Math.cos(player.a) * (CAR_LEN / 2 + 18);
+  const hy = player.y + Math.sin(player.a) * (CAR_LEN / 2 + 18);
+  ctx.drawImage(GLOW_HEAD, hx - 48, hy - 48, 96, 96);
+  ctx.globalCompositeOperation = "source-over";
+
+  // sparks
+  ctx.fillStyle = "#ffd27a";
+  for (const s of sparks) ctx.fillRect(s.x - 1, s.y - 1, 2, 2);
+
+  // ---- screen layer ----
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawScreenUI(ox, oy);
+}
+
+function drawScreenUI(ox, oy) {
+  ctx.font = "600 15px Consolas, 'Courier New', monospace";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+
+  // boat locator: on-screen ring label, or an edge arrow when off screen
+  const bsx = BOAT.x + ox, bsy = BOAT.y + oy;
+  const m = 40;
+  const dBoat = Math.round(Math.hypot(BOAT.x - player.x, BOAT.y - player.y) / 8);
+  if (bsx > m && bsx < W - m && bsy > m && bsy < H - m) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#7cff9b";
+    ctx.fillText("BOAT " + dBoat + " m", bsx, bsy - 72);
+  } else {
+    const cx = W / 2, cy = H / 2;
+    let dx = bsx - cx, dy = bsy - cy;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len; dy /= len;
+    const tx = dx > 0 ? (W - m - cx) / dx : dx < 0 ? (m - cx) / dx : Infinity;
+    const ty = dy > 0 ? (H - m - cy) / dy : dy < 0 ? (m - cy) / dy : Infinity;
+    const t = Math.min(tx, ty);
+    const ex = cx + dx * t, ey = cy + dy * t;
+    ctx.save();
+    ctx.translate(ex, ey);
+    ctx.rotate(Math.atan2(dy, dx));
+    ctx.fillStyle = "#7cff9b";
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-8, -10);
+    ctx.lineTo(-8, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#7cff9b";
+    ctx.fillText("BOAT " + dBoat + " m", ex - dx * 34, ey - dy * 34);
+  }
+
+  // top-left: distance
+  panel(12, 12, 200, 30);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#7cff9b";
+  ctx.fillText("TO BOAT  " + dBoat + " m", 22, 27);
+
+  // top-right: cop count
+  panel(W - 132, 12, 120, 30);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ff8a8a";
+  ctx.fillText("COPS  " + cops.length + " / " + MAX_COPS, W - 122, 27);
+
+  // boxed-in meter
+  if (boxT > 0) {
+    const f = clamp(boxT / BOXED_TIME, 0, 1);
+    panel(W / 2 - 110, H - 62, 220, 40);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ff8a8a";
+    ctx.fillText("BOXED IN  " + boxT.toFixed(1) + " / " + BOXED_TIME.toFixed(1) + " s", W / 2, H - 46);
+    ctx.fillStyle = "rgba(255,255,255,0.15)";
+    ctx.fillRect(W / 2 - 98, H - 34, 196, 6);
+    ctx.fillStyle = "#ff3b3b";
+    ctx.fillRect(W / 2 - 98, H - 34, 196 * f, 6);
+  }
+
+  // centre message
+  if (msgT > 0 && msg) {
+    ctx.textAlign = "center";
+    ctx.font = "700 26px Consolas, 'Courier New', monospace";
+    ctx.fillStyle = msgColor;
+    ctx.fillText(msg, W / 2, H * 0.22);
+    ctx.font = "600 15px Consolas, 'Courier New', monospace";
+  }
+
+  // controls hint (fades after the first few seconds)
+  if (T < 10) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(230,225,211," + clamp(1 - (T - 6) / 4, 0, 0.8) + ")";
+    ctx.fillText("WASD / Arrows: drive    Space: handbrake    R: restart", W / 2, H - 14);
+  }
+
+  // bust flash
+  if (flashT > 0) {
+    ctx.fillStyle = "rgba(255,40,40," + (flashT * 0.6).toFixed(3) + ")";
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ---------- main loop ----------
+let last = performance.now();
+let acc = 0;
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.1) dt = 0.1;
+  if (dt < 0) dt = 0;
+  acc += dt;
+  while (acc >= STEP) {
+    update(STEP);
+    acc -= STEP;
+  }
+  const k = 1 - Math.exp(-dt * 6);
+  cam.x += (player.x + player.vx * 0.3 - cam.x) * k;
+  cam.y += (player.y + player.vy * 0.3 - cam.y) * k;
+  const ox = Math.round(W / 2 - cam.x), oy = Math.round(H / 2 - cam.y);
+  render(ox, oy);
+  requestAnimationFrame(frame);
+}
+
+reset();
+showMsg("Reach the boat. Don't get boxed in.", 4, "#e6e1d3");
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
