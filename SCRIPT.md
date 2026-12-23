@@ -250,9 +250,9 @@ State that this is an unofficial fan project with no endorsement from xQc. Do no
 
 **Stage 3: Evaluation.** Tell the user how many model runs you plan and the likely usage or cost, and wait for a yes. Run the mini-game test first, because it is the quickest way to learn whether this helps. Then run the comparison, apply the decision rule and give your recommendation. **Stop here for the user's decision.**
 
-**Stage 4: Demo and README.** Build these after the user agrees to continue. Check the page in a real browser at desktop and phone sizes.
+**Stage 4: Demo and README.** A first README was published early, on 23 December 2026, at the user's request. Update it in the same commit as every change that users would notice. Build the demo after the user agrees to continue, then open the README with its clip. Check the page in a real browser at desktop and phone sizes.
 
-**Stage 5: Release check.** Install from scratch, run all tests, check links and licenses, and list anything untested. **Ask before you create a public repo, push, publish a package or post anything.**
+**Stage 5: Release check.** Install from scratch, run all tests, check links and licenses, and list anything untested. The user created the public repo on 23 December 2026: https://github.com/PhewwcCoder/xQcite. **Ask before you publish a package or post anything.**
 
 Start with a short plan. Use a local git repository and commit after each stage. Make ordinary technical choices yourself and mention the important ones. Use subagents only if the user asks for them.
 

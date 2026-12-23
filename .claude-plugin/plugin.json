@@ -3,5 +3,16 @@
   "version": "0.1.0",
   "description": "Rant like xQc. Get a clean developer prompt with receipts.",
   "license": "MIT",
-  "keywords": ["prompt", "beginner", "voice", "translator", "skill"]
+  "keywords": [
+    "prompt",
+    "beginner",
+    "voice",
+    "translator",
+    "skill"
+  ],
+  "author": {
+    "name": "PhewwcCoder"
+  },
+  "repository": "https://github.com/PhewwcCoder/xQcite",
+  "homepage": "https://github.com/PhewwcCoder/xQcite"
 }
