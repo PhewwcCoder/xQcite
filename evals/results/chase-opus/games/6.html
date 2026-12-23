@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Last Boat Out</title>
+<style>
+  html,body{margin:0;height:100%;background:#0a0c14;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+
+/* ================= TUNING: the numbers worth playing with ================= */
+const PLAYER = { max:470, accel:560, brake:950, turn:3.9, grip:14, slide:1.5, mass:1.35 };
+const COP    = { max:445, accel:480, brake:800, turn:3.7, grip:6.5, slide:1.6, mass:1 };
+const BUST_SECONDS = 3;
+const COPS_AT_START = 2, COPS_AT_HALFWAY = 2;      // four in total, never more
+const COP_FORGETS_TO_BRAKE = 0.35;                 // chance per corner
+
+/* ================= SMALL HELPERS ================= */
+const TAU = Math.PI * 2, STEP = 1 / 60;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const wrap = a => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.random() * a.length | 0];
+
+/* ================= CITY =================
+   Intersections ("nodes") sit on a grid at (i*P, j*P). Roads are 2*R wide.
+   The seed is fixed, so the city is the same every run and can be learned. */
+const P = 480, R = 75, NX = 16, NY = 11, B = R + 14;
+const EX = NX * P + R + 45;                        // where the quay meets the water
+const PIER_Y = 9 * P, PIER_HALF = 65, PIER_END = EX + 420;
+const BOAT_X = PIER_END + 95;
+const START_X = P, START_Y = P;
+
+let seed = 90210;
+function srnd() {
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
+const nid = (i, j) => i * (NY + 1) + j;
+const NODES = (NX + 1) * (NY + 1);
+const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
+const closedV = new Set(), closedH = new Set();    // road pieces swallowed by big blocks
+const blocks = [], buildings = [], trees = [], parked = [], solids = [];
+
+function addSolid(x0, y0, x1, y1) { solids.push({ x0, y0, x1, y1 }); }
+function addBuilding(x0, y0, x1, y1, solid = true) {
+  const n = srnd();
+  buildings.push({
+    x0, y0, x1, y1, h: 0.045 + srnd() * 0.085, tone: srnd() * 4 | 0,
+    neon: n < 0.09 ? '#ff4fa3' : n < 0.18 ? '#35d6ff' : n < 0.24 ? '#ffb13d' : null,
+    ax: 0.15 + srnd() * 0.5, ay: 0.15 + srnd() * 0.5, d: 0
+  });
+  if (solid) addSolid(x0, y0, x1, y1);
+}
+
+(function buildCity() {
+  const used = new Set(), key = (i, j) => i + ',' + j;
+  const rects = [];
+  // Merge some neighbouring blocks so the city isn't a plain chessboard.
+  for (let tries = 0, made = 0; tries < 400 && made < 30; tries++) {
+    const i = srnd() * NX | 0, j = srnd() * NY | 0, horiz = srnd() < 0.5;
+    const i2 = i + (horiz ? 1 : 0), j2 = j + (horiz ? 0 : 1);
+    if (i2 >= NX || j2 >= NY || (i <= 1 && j <= 1)) continue;
+    if (used.has(key(i, j)) || used.has(key(i2, j2))) continue;
+    used.add(key(i, j)); used.add(key(i2, j2)); made++;
+    if (horiz) closedV.add(nid(i + 1, j)); else closedH.add(nid(i, j + 1));
+    rects.push([i, j, i2, j2]);
+  }
+  for (let i = 0; i < NX; i++) for (let j = 0; j < NY; j++)
+    if (!used.has(key(i, j))) rects.push([i, j, i, j]);
+
+  for (const [i, j, i2, j2] of rects) {
+    const x0 = i * P + R, y0 = j * P + R, x1 = (i2 + 1) * P - R, y1 = (j2 + 1) * P - R;
+    const w = x1 - x0, h = y1 - y0, t = srnd();
+    const type = t < 0.13 ? 'park' : t < 0.25 ? 'lot' : 'build';
+    blocks.push({ x0, y0, x1, y1, type });
+    if (type === 'park') {
+      const mine = [], want = w * h / 13000 | 0;
+      for (let n = 0; n < 90 && mine.length < want; n++) {
+        const x = x0 + 45 + srnd() * (w - 90), y = y0 + 45 + srnd() * (h - 90);
+        if (mine.some(m => Math.hypot(m.x - x, m.y - y) < 95)) continue;
+        const tr = { x, y, r: 20 + srnd() * 9 };
+        mine.push(tr); trees.push(tr);
+        addSolid(x - 12, y - 12, x + 12, y + 12);
+      }
+    } else if (type === 'lot') {
+      const cols = ['#4b5674', '#6d3f46', '#3f6458', '#77705a', '#565064'];
+      for (let y = y0 + 65; y < y1 - 40; y += 200)
+        for (let x = x0 + 40; x < x1 - 35; x += 42) {
+          if (srnd() > 0.5) continue;
+          parked.push({ x, y, c: cols[srnd() * cols.length | 0] });
+          addSolid(x - 11, y - 22, x + 11, y + 22);
+        }
+    } else {
+      const a = x0 + 20, b = y0 + 20, c = x1 - 20, d = y1 - 20, s = srnd(), gap = 70;
+      const long = Math.max(w, h) > P;
+      if (!long && s < 0.4) addBuilding(a, b, c, d);
+      else if (!long && s > 0.8) {
+        const mx = (a + c) / 2, my = (b + d) / 2, g = gap / 2;
+        addBuilding(a, b, mx - g, my - g); addBuilding(mx + g, b, c, my - g);
+        addBuilding(a, my + g, mx - g, d); addBuilding(mx + g, my + g, c, d);
+      } else {
+        const n = long ? (s < 0.5 ? 2 : 3) : 2;
+        const alongX = long ? w > h : srnd() < 0.5;
+        const len = ((alongX ? c - a : d - b) - gap * (n - 1)) / n;
+        for (let k = 0; k < n; k++) {
+          const o = k * (len + gap);
+          if (alongX) addBuilding(a + o, b, a + o + len, d);
+          else addBuilding(a, b + o, c, b + o + len);
+        }
+      }
+    }
+  }
+
+  // City limits: rows of buildings on three sides, water on the east.
+  const S = NY * P;
+  addSolid(-420, -420, EX, -B); addSolid(-420, S + B, EX, S + 420); addSolid(-420, -420, -B, S + 420);
+  for (let i = -1; i < NX; i++) {
+    const x0 = i < 0 ? -420 : i * P + 6, x1 = (i + 1) * P - 6;
+    addBuilding(x0, -420, x1, -B, false); addBuilding(x0, S + B, x1, S + 420, false);
+  }
+  for (let j = 0; j < NY; j++) addBuilding(-420, j * P + 6, -B, (j + 1) * P - 6, false);
+  // Quay railing with one opening for the pier, then the pier rails.
+  addSolid(EX, -420, EX + 40, PIER_Y - PIER_HALF);
+  addSolid(EX, PIER_Y + PIER_HALF, EX + 40, S + 420);
+  addSolid(EX, PIER_Y - PIER_HALF - 30, PIER_END, PIER_Y - PIER_HALF);
+  addSolid(EX, PIER_Y + PIER_HALF, PIER_END, PIER_Y + PIER_HALF + 30);
+  addSolid(PIER_END, PIER_Y - PIER_HALF - 30, PIER_END + 30, PIER_Y + PIER_HALF + 30);
+})();
+
+/* Collision lookup: each cell already lists everything within reach of it. */
+const CELL = 160, OFF = 640, NONE = [];
+const GW = Math.ceil((PIER_END + 400 + OFF) / CELL), GH = Math.ceil((NY * P + 2 * OFF) / CELL);
+const cells = Array.from({ length: GW * GH }, () => []);
+for (const s of solids) {
+  const a = clamp(Math.floor((s.x0 - 40 + OFF) / CELL), 0, GW - 1), b = clamp(Math.floor((s.x1 + 40 + OFF) / CELL), 0, GW - 1);
+  const c = clamp(Math.floor((s.y0 - 40 + OFF) / CELL), 0, GH - 1), d = clamp(Math.floor((s.y1 + 40 + OFF) / CELL), 0, GH - 1);
+  for (let gx = a; gx <= b; gx++) for (let gy = c; gy <= d; gy++) cells[gx * GH + gy].push(s);
+}
+function near(x, y) {
+  const gx = Math.floor((x + OFF) / CELL), gy = Math.floor((y + OFF) / CELL);
+  return gx < 0 || gy < 0 || gx >= GW || gy >= GH ? NONE : cells[gx * GH + gy];
+}
+function solidAt(x, y) {
+  const l = near(x, y);
+  for (let i = 0; i < l.length; i++) {
+    const s = l[i];
+    if (x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1) return true;
+  }
+  return false;
+}
+function canSee(ax, ay, bx, by) {
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 22);
+  for (let i = 1; i < n; i++) if (solidAt(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) return false;
+  return true;
+}
+
+/* ================= ROAD NAVIGATION ================= */
+function isOpen(i, j, d) {
+  const a = i + DX[d], b = j + DY[d];
+  if (a < 0 || b < 0 || a > NX || b > NY) return false;
+  return d === 0 ? !closedH.has(nid(i, j)) : d === 2 ? !closedH.has(nid(a, j))
+       : d === 1 ? !closedV.has(nid(i, j)) : !closedV.has(nid(i, b));
+}
+const queue = new Int16Array(NODES);
+function flood(F, src) {                            // road steps from every node to src
+  F.fill(999); F[src] = 0; queue[0] = src;
+  for (let h = 0, t = 1; h < t; h++) {
+    const n = queue[h], i = n / (NY + 1) | 0, j = n % (NY + 1);
+    for (let d = 0; d < 4; d++) if (isOpen(i, j, d)) {
+      const m = nid(i + DX[d], j + DY[d]);
+      if (F[m] === 999) { F[m] = F[n] + 1; queue[t++] = m; }
+    }
+  }
+}
+function nextNode(n, F, prefer) {                   // one step downhill, going straight if possible
+  const i = n / (NY + 1) | 0, j = n % (NY + 1);
+  for (let k = 0; k < 4; k++) {
+    const d = (prefer + k) & 3;
+    if (isOpen(i, j, d) && F[nid(i + DX[d], j + DY[d])] < F[n]) return nid(i + DX[d], j + DY[d]);
+  }
+  return -1;
+}
+const nodeX = n => (n / (NY + 1) | 0) * P, nodeY = n => (n % (NY + 1)) * P;
+function crossingAt(x, y) {                         // node index if inside an intersection, else -1
+  const i = clamp(Math.round(x / P), 0, NX), j = clamp(Math.round(y / P), 0, NY);
+  return Math.abs(x - i * P) < B && Math.abs(y - j * P) < B ? nid(i, j) : -1;
+}
+function bestEnd(x, y, F) {                         // best end of the road piece we're on
+  const ri = clamp(Math.round(x / P), 0, NX), rj = clamp(Math.round(y / P), 0, NY);
+  const i0 = clamp(Math.floor(x / P), 0, NX - 1), j0 = clamp(Math.floor(y / P), 0, NY - 1);
+  const onV = Math.abs(x - ri * P) < B, onH = Math.abs(y - rj * P) < B;
+  let best = nid(ri, rj), cost = 1e9;
+  for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+    const i = onV ? ri : i0 + a, j = onH ? rj : j0 + b, n = nid(i, j);
+    const c = Math.abs(x - i * P) + Math.abs(y - j * P) + (F ? F[n] * P : 0);
+    if (c < cost) { cost = c; best = n; }
+  }
+  return best;
+}
+const boatField = new Int16Array(NODES), playerField = new Int16Array(NODES);
+const DOCK_NODE = nid(NX, 9);
+flood(boatField, DOCK_NODE);
+const PIER_LEN = PIER_END - NX * P;
+const HALFWAY = (boatField[nid(1, 1)] * P + PIER_LEN) / 2;
+
+let route = [], remaining = 0;                      // route = flat list x,y,x,y...
+function updateRoute() {
+  const p = player;
+  route = [p.x, p.y];
+  if (p.x > NX * P - 20 && Math.abs(p.y - PIER_Y) < B) {
+    route.push(PIER_END, PIER_Y); remaining = Math.max(0, PIER_END - p.x); return;
+  }
+  let dir = Math.round(wrap(p.a) / (Math.PI / 2)) & 3;
+  let n = crossingAt(p.x, p.y);
+  if (n < 0) {
+    n = bestEnd(p.x, p.y, boatField);
+    const dx = nodeX(n) - p.x, dy = nodeY(n) - p.y;
+    dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+    route.push(nodeX(n), nodeY(n));
+  }
+  remaining = Math.abs(nodeX(n) - p.x) + Math.abs(nodeY(n) - p.y) + boatField[n] * P + PIER_LEN;
+  while (n !== DOCK_NODE) {
+    const m = nextNode(n, boatField, dir);
+    if (m < 0) break;
+    const dx = nodeX(m) - nodeX(n), dy = nodeY(m) - nodeY(n);
+    dir = dx > 0 ? 0 : dx < 0 ? 2 : dy > 0 ? 1 : 3;
+    route.push(nodeX(m), nodeY(m)); n = m;
+  }
+  route.push(PIER_END, PIER_Y);
+}
+
+/* ================= GAME STATE ================= */
+let player, cops = [], state = 'ready', tick = 0, clock = 0, reinforced = false;
+let boxed = 0, boxGrace = 0, anchorX = 0, anchorY = 0, winT = 0, boatX = BOAT_X, boatV = 0;
+let busts = 0, shake = 0, paused = false, hintT = 9;
+let banner = { text: '', sub: '', t: 0, color: '#fff' };
+const cam = { x: START_X, y: START_Y };
+const parts = [], popups = [];
+const SK = 700, skid = new Float32Array(SK * 4); let skN = 0;
+
+function makeCar(x, y, a, k) {
+  return { x, y, a, px: x, py: y, pa: a, vx: 0, vy: 0, w: 0, k, g: k.grip, max: k.max, stun: 0, braking: false,
+    sliding: false, sk: null, wheel: 0 };
+}
+function makeCop(x, y, a, id) {
+  return Object.assign(makeCar(x, y, a, COP), { id, wp: -1, forget: false, los: false, stuck: 0, rev: 0, revS: 1,
+    hold: 0, far: 0, daze: rnd(3, 7), dazeS: 0, quip: 0, lane: id % 2 ? 24 : -24 });
+}
+function say(text, sub, t, color) { banner = { text, sub, t, color }; }
+function reset() {
+  player = makeCar(START_X, START_Y, 0, PLAYER);
+  cops = [];
+  for (let i = 0; i < COPS_AT_START; i++) {
+    const c = makeCop(START_X - 290 - i * 65, START_Y + (i % 2 ? 32 : -32), 0, i);
+    c.hold = 0.9 + i * 0.35; cops.push(c);
+  }
+  reinforced = false; boxed = boxGrace = 0; anchorX = START_X; anchorY = START_Y;
+  boatX = BOAT_X; boatV = 0; winT = 0; shake = 0;
+  parts.length = popups.length = 0; skid.fill(0);
+  cam.x = START_X; cam.y = START_Y;
+  updateRoute(); flood(playerField, nid(1, 1));
+}
+
+/* ================= CAR PHYSICS ================= */
+function drive(c, thr, st, hb, dt) {
+  const k = c.k, co = Math.cos(c.a), si = Math.sin(c.a);
+  let vf = c.vx * co + c.vy * si, vl = -c.vx * si + c.vy * co;
+  c.braking = hb || (thr < 0 && vf > 10);
+  c.wheel = st;
+  if (c.stun > 0) {
+    const f = Math.exp(-1.7 * dt);
+    vf *= f; vl *= f; c.w *= Math.exp(-1.4 * dt);
+  } else {
+    // Tyres let go quickly on the handbrake and bite again over about half a second.
+    c.g += ((hb ? k.slide : k.grip) - c.g) * (1 - Math.exp(-(hb ? 16 : 3.4) * dt));
+    if (thr > 0) vf += (vf < 0 ? 1100 : k.accel * (1 - (vf / c.max) ** 2) * (hb ? 0.45 : 1)) * thr * dt;
+    else if (thr < 0) { if (vf > 10) vf -= k.brake * dt; else if (vf > -190) vf -= 430 * dt; }
+    else vf -= vf * 0.7 * dt;
+    if (hb) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 210 * dt);
+
+    const sp = Math.hypot(vf, vl), slip = Math.atan2(vl, Math.abs(vf));
+    const nl = vl * Math.exp(-c.g * dt);
+    // On the gas, sideways speed feeds back into forward speed: slides exit fast.
+    // Capped at the speed we already had, so it never creates speed.
+    if (thr > 0 && vf > 0) {
+      const room = Math.sqrt(Math.max(0, sp * sp - nl * nl));
+      if (room > vf) vf = Math.min(room, vf + (Math.abs(vl) - Math.abs(nl)) * 0.5);
+    }
+    vl = nl;
+    let rate = k.turn * Math.min(1, sp / 130) * (1 - 0.38 * Math.min(1, sp / 470));
+    if (hb && sp > 60) rate *= 1.5;
+    if (Math.abs(slip) > 0.95 && st * vl < 0) rate *= 0.35;   // resist spinning out
+    const dir = vf < -5 && !(hb || c.g < k.grip * 0.6) ? -1 : 1;
+    c.w += (st * rate * dir - c.w) * (1 - Math.exp(-(hb ? 7 : 11) * dt));
+  }
+  c.vx = co * vf - si * vl; c.vy = si * vf + co * vl;
+  c.w = clamp(c.w, -10, 10);
+  c.a += c.w * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+
+  c.sliding = Math.abs(vl) > 75;
+  if (!c.sliding) c.sk = null;
+  else if (tick % 3 === 0) {
+    const bx = c.x - co * 14, by = c.y - si * 14, s = [bx - si * 8, by + co * 8, bx + si * 8, by - co * 8];
+    if (c.sk) for (let i = 0; i < 4; i += 2) {
+      const o = skN * 4; skN = (skN + 1) % SK;
+      skid[o] = c.sk[i]; skid[o + 1] = c.sk[i + 1]; skid[o + 2] = s[i]; skid[o + 3] = s[i + 1];
+    }
+    c.sk = s;
+    if (parts.length < 90) parts.push({ x: bx, y: by, vx: c.vx * 0.15 + rnd(-15, 15), vy: c.vy * 0.15 + rnd(-15, 15), t: 0.55, l: 0.55, smoke: true });
+  }
+}
+
+const K2 = 230;                                     // rotational inertia per unit of mass
+function bounce(a, b, nx, ny, x, y, e) {            // n points towards a; b may be null (a wall)
+  const ax = x - a.x, ay = y - a.y, ma = a.k.mass;
+  let vn = (a.vx - a.w * ay) * nx + (a.vy + a.w * ax) * ny;
+  const ra = ax * ny - ay * nx;
+  let inv = (1 + ra * ra / K2) / ma, rb = 0, mb = 1;
+  if (b) {
+    const bx = x - b.x, by = y - b.y; mb = b.k.mass;
+    vn -= (b.vx - b.w * by) * nx + (b.vy + b.w * bx) * ny;
+    rb = bx * ny - by * nx; inv += (1 + rb * rb / K2) / mb;
+  }
+  if (vn >= 0) return 0;
+  const j = -(1 + e) * vn / inv;
+  a.vx += nx * j / ma; a.vy += ny * j / ma; a.w += ra * j / (ma * K2) * 0.7;
+  if (b) { b.vx -= nx * j / mb; b.vy -= ny * j / mb; b.w -= rb * j / (mb * K2) * 0.7; }
+  return -vn;
+}
+const CIRC = [11, -11, 0], CR = 11;                 // each car is three circles in a row
+let hitX = 0, hitY = 0;
+function hitWalls(c) {
+  let worst = 0;
+  const list = near(c.x, c.y);
+  for (let q = 0; q < 3; q++) for (let i = 0; i < list.length; i++) {
+    const s = list[i], x = c.x + Math.cos(c.a) * CIRC[q], y = c.y + Math.sin(c.a) * CIRC[q];
+    const qx = clamp(x, s.x0, s.x1), qy = clamp(y, s.y0, s.y1);
+    let nx = x - qx, ny = y - qy, d = Math.hypot(nx, ny), pen;
+    if (d >= CR) continue;
+    if (d > 1e-4) { nx /= d; ny /= d; pen = CR - d; }
+    else {
+      const l = x - s.x0, r = s.x1 - x, t = y - s.y0, b = s.y1 - y, m = Math.min(l, r, t, b);
+      nx = m === l ? -1 : m === r ? 1 : 0; ny = nx ? 0 : m === t ? -1 : 1; pen = m + CR;
+    }
+    c.x += nx * pen; c.y += ny * pen;
+    const v = bounce(c, null, nx, ny, qx, qy, 0.22);
+    if (v > worst) { worst = v; hitX = qx; hitY = qy; }
+  }
+  return worst;
+}
+function hitCars(a, b) {
+  if (Math.abs(a.x - b.x) > 46 || Math.abs(a.y - b.y) > 46) return 0;
+  const ca = Math.cos(a.a), sa = Math.sin(a.a), cb = Math.cos(b.a), sb = Math.sin(b.a);
+  let best = 4 * CR * CR, nx = 0, ny = 0, x = 0, y = 0, found = false;
+  for (const p of CIRC) for (const q of CIRC) {
+    const ax = a.x + ca * p, ay = a.y + sa * p, bx = b.x + cb * q, by = b.y + sb * q;
+    const dx = ax - bx, dy = ay - by, d = dx * dx + dy * dy;
+    if (d < best) { best = d; nx = dx; ny = dy; x = (ax + bx) / 2; y = (ay + by) / 2; found = true; }
+  }
+  if (!found) return 0;
+  const d = Math.sqrt(best);
+  if (d < 1e-3) { nx = 1; ny = 0; } else { nx /= d; ny /= d; }
+  const pen = 2 * CR - d, t = a.k.mass + b.k.mass, fa = b.k.mass / t, fb = a.k.mass / t;
+  a.x += nx * pen * fa; a.y += ny * pen * fa; b.x -= nx * pen * fb; b.y -= ny * pen * fb;
+  hitX = x; hitY = y;
+  return bounce(a, b, nx, ny, x, y, 0.35);
+}
+
+function sparks(x, y, n) {
+  for (let i = 0; i < n && parts.length < 90; i++)
+    parts.push({ x, y, vx: rnd(-190, 190), vy: rnd(-190, 190), t: rnd(0.15, 0.4), l: 0.4, smoke: false });
+}
+const WALL_QUIPS = ['OOPS!', 'MY BAD!', 'WHO PUT THAT THERE?', 'NOT AGAIN!', "I'M FINE!", 'BRAKES?!', 'MY COFFEE!', 'I MEANT THAT'];
+const COP_QUIPS = ['WATCH IT!', 'SORRY, SARGE!', 'WRONG CAR!', 'MOVE, KEVIN!'];
+function wipeout(c, quips, time) {
+  c.stun = Math.max(c.stun, time);
+  c.w += (Math.random() < 0.5 ? -1 : 1) * rnd(4, 8);
+  if (c.quip <= 0) { c.quip = 2.5; popups.push({ x: c.x, y: c.y - 30, text: pick(quips), t: 1.3 }); }
+}
+
+/* ================= POLICE "INTELLIGENCE" ================= */
+function think(c, dt) {
+  const p = player, dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy), sp = Math.hypot(c.vx, c.vy);
+  c.quip -= dt;
+  // Catch up when far behind, slightly slower than the player when close.
+  c.max = d > 900 ? 570 : d > 450 ? 495 : COP.max - (c.id > 1 ? 12 : 0);
+  if (c.hold > 0) { c.hold -= dt; drive(c, 0, 0, true, dt); return; }
+  if (c.stun > 0) { c.stun -= dt; drive(c, 0, 0, false, dt); return; }
+  if (c.rev > 0) { c.rev -= dt; drive(c, -1, c.revS, false, dt); return; }
+
+  if ((tick + c.id * 2) % 8 === 0) c.los = d < 750 && canSee(c.x, c.y, p.x, p.y);
+  let tx, ty, limit = 9999, gentle = false;
+  if (c.los) {
+    c.wp = -1;
+    const ps = Math.hypot(p.vx, p.vy);
+    if (ps < 90 && d < 190) {
+      // Player is slow: odd cops go for the nose, even ones for the tail.
+      const side = c.id % 2 ? 50 : -50;
+      tx = p.x + Math.cos(p.a) * side; ty = p.y + Math.sin(p.a) * side;
+      limit = 150;
+      if (solidAt(tx, ty) || Math.hypot(tx - c.x, ty - c.y) < 28) { tx = p.x; ty = p.y; }
+      gentle = d < 60;
+    } else {
+      const lead = Math.min(0.5, d / 500);
+      tx = p.x + p.vx * lead; ty = p.y + p.vy * lead;
+    }
+  } else {
+    const here = crossingAt(c.x, c.y), dir = Math.round(wrap(c.a) / (Math.PI / 2)) & 3;
+    let w = c.wp;
+    if (here >= 0) {
+      const far = Math.hypot(c.x - nodeX(here), c.y - nodeY(here)) >= 65;
+      if (!(w === here && far)) w = playerField[here] === 0 ? -2 : nextNode(here, playerField, dir);
+    } else w = bestEnd(c.x, c.y, playerField);
+    if (w !== c.wp) { c.wp = w; c.forget = Math.random() < COP_FORGETS_TO_BRAKE; }
+    if (w < 0) { tx = p.x; ty = p.y; }
+    else {
+      tx = nodeX(w) + c.lane; ty = nodeY(w) + c.lane;
+      const n = nextNode(w, playerField, dir);
+      if (n >= 0 && !c.forget) {
+        const ax = tx - c.x, ay = ty - c.y, al = Math.hypot(ax, ay) || 1;
+        const turn = (ax * (nodeX(n) - nodeX(w)) + ay * (nodeY(n) - nodeY(w))) / (al * P);
+        if (turn < 0.7 && al < sp * 0.75) limit = 240;
+      }
+    }
+  }
+
+  const diff = wrap(Math.atan2(ty - c.y, tx - c.x) - c.a), off = Math.abs(diff);
+  let st = clamp(diff * 2.6, -1, 1), thr = sp > limit ? -1 : gentle ? 0.4 : 1, hb = false;
+  if (off > 2 && sp < 140 && d < 220) { thr = -1; st = -clamp(wrap(diff - Math.PI) * 2.5, -1, 1); }
+  else if (off > 1 && sp > 200) hb = true;
+  else if (off > 1.6) thr = Math.min(thr, 0.6);
+
+  // Every few seconds they briefly lose the plot and steer the wrong way.
+  c.daze -= dt;
+  if (c.daze < 0) {
+    if (!c.dazeS) c.dazeS = Math.random() < 0.5 ? -0.8 : 0.8;
+    if (sp > 200) st = c.dazeS;
+    if (c.daze < -0.3) { c.daze = rnd(4, 9); c.dazeS = 0; }
+  }
+  drive(c, thr, st, hb, dt);
+
+  if (sp < 30 && !(d < 95 && c.los)) {
+    c.stuck += dt;
+    if (c.stuck > 0.6) { c.stuck = 0; c.rev = rnd(0.5, 1.1); c.revS = st > 0 ? -1 : 1; }
+  } else c.stuck = 0;
+
+  // Hopelessly lost and out of sight: rejoin from a nearby side street.
+  if (d > 1500 && !inView(c.x, c.y, 60)) { c.far += dt; if (c.far > 2.5) placeNearby(c); } else c.far = 0;
+}
+
+let viewW = 1400, viewH = 820;
+function inView(x, y, m) { return Math.abs(x - cam.x) < viewW / 2 + m && Math.abs(y - cam.y) < viewH / 2 + m; }
+function placeNearby(c) {
+  let best = -1, score = 1e9;
+  for (let n = 0; n < NODES; n++) {
+    const x = nodeX(n), y = nodeY(n);
+    if (inView(x, y, 170) || cops.some(o => o !== c && Math.hypot(o.x - x, o.y - y) < 150)) continue;
+    const s = Math.hypot(x - player.x, y - player.y) + Math.random() * 400;
+    if (s < score) { score = s; best = n; }
+  }
+  if (best < 0) return;
+  const nx = nextNode(best, playerField, 0);
+  c.x = c.px = nodeX(best); c.y = c.py = nodeY(best);
+  c.a = c.pa = nx < 0 ? 0 : Math.atan2(nodeY(nx) - c.y, nodeX(nx) - c.x);
+  c.vx = Math.cos(c.a) * 250; c.vy = Math.sin(c.a) * 250;
+  c.w = c.far = c.stun = c.rev = c.stuck = 0; c.wp = -1; c.los = false; c.sk = null;
+}
+
+/* ================= BUSTED CHECK ================= */
+function blockedAt(dist) {                          // is there a wall or a cop just past this bumper?
+  const co = Math.cos(player.a), si = Math.sin(player.a);
+  for (let s = -8; s <= 8; s += 8) {
+    const x = player.x + co * dist - si * s, y = player.y + si * dist + co * s;
+    if (solidAt(x, y)) return true;
+    for (const c of cops) for (const q of CIRC)
+      if (Math.hypot(c.x + Math.cos(c.a) * q - x, c.y + Math.sin(c.a) * q - y) < 13) return true;
+  }
+  return false;
+}
+function checkBust(dt) {
+  const p = player;
+  if (Math.hypot(p.x - anchorX, p.y - anchorY) > 60) { anchorX = p.x; anchorY = p.y; boxed = 0; }
+  const copClose = cops.some(c => Math.hypot(c.x - p.x, c.y - p.y) < 75);
+  if (copClose && Math.hypot(p.vx, p.vy) < 50 && blockedAt(36) && blockedAt(-36)) {
+    boxed += dt; boxGrace = 0.35;
+    if (boxed >= BUST_SECONDS) {
+      busts++; reset();
+      say('BUSTED!', 'Go again. Follow the green line', 2.2, '#ff5a6a');
+    }
+  } else if ((boxGrace -= dt) <= 0) boxed = 0;      // brief gaps from jostling don't reset it
+}
+
+/* ================= SIMULATION STEP ================= */
+const keys = {};
+const held = (...k) => k.some(c => keys[c]);
+function step(dt) {
+  tick++; clock += dt;
+  const p = player, all = [p, ...cops];
+  for (const c of all) { c.px = c.x; c.py = c.y; c.pa = c.a; }
+
+  if (state === 'play') {
+    const thr = (held('ArrowUp', 'KeyW') ? 1 : 0) - (held('ArrowDown', 'KeyS') ? 1 : 0);
+    const st = (held('ArrowRight', 'KeyD') ? 1 : 0) - (held('ArrowLeft', 'KeyA') ? 1 : 0);
+    drive(p, thr, st, held('Space', 'KeyX'), dt);
+    const v = hitWalls(p);
+    if (v > 130) { sparks(hitX, hitY, 6); shake = Math.min(9, v / 40); }
+  } else {
+    winT += dt; boatV = Math.min(230, boatV + 70 * dt); if (winT > 0.6) boatX += boatV * dt;
+  }
+
+  if (tick % 15 === 0) {
+    const n = crossingAt(p.x, p.y);
+    flood(playerField, n >= 0 ? n : bestEnd(p.x, p.y, null));
+  }
+  for (const c of cops) {
+    think(c, dt);
+    const v = hitWalls(c);
+    if (v > 120) sparks(hitX, hitY, 5);
+    if (v > 215) wipeout(c, WALL_QUIPS, rnd(0.7, 1.3));
+  }
+  for (let i = 0; i < cops.length; i++) {
+    for (let j = i + 1; j < cops.length; j++) {
+      const v = hitCars(cops[i], cops[j]);
+      if (v > 120) sparks(hitX, hitY, 5);
+      if (v > 190) { wipeout(cops[i], COP_QUIPS, rnd(0.4, 0.9)); wipeout(cops[j], COP_QUIPS, rnd(0.4, 0.9)); }
+    }
+    if (state === 'play') {
+      const v = hitCars(p, cops[i]);
+      if (v > 110) { sparks(hitX, hitY, 6); shake = Math.max(shake, Math.min(8, v / 45)); }
+      if (v > 260) wipeout(cops[i], WALL_QUIPS, 0.6);
+    }
+  }
+
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const q = parts[i]; q.t -= dt; q.x += q.vx * dt; q.y += q.vy * dt;
+    if (q.t <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); }
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    popups[i].t -= dt; popups[i].y -= 22 * dt;
+    if (popups[i].t <= 0) popups.splice(i, 1);
+  }
+  shake *= Math.exp(-7 * dt); banner.t -= dt; hintT -= dt;
+
+  if (state !== 'play') return;
+  if (tick % 6 === 0) updateRoute();
+  if (!reinforced && remaining <= HALFWAY) {
+    reinforced = true;
+    for (let i = 0; i < COPS_AT_HALFWAY; i++) {
+      const c = makeCop(-9999, -9999, 0, cops.length); placeNearby(c); cops.push(c);
+    }
+    say('HALFWAY!', 'Two more cops are joining in', 2.4, '#ffd24a');
+  }
+  if (p.x > PIER_END - 85 && Math.abs(p.y - PIER_Y) < PIER_HALF + 5) {
+    state = 'win'; winT = 0; boxed = 0; p.vx = p.vy = p.w = 0; return;
+  }
+  checkBust(dt);
+}
+
+/* ================= INPUT ================= */
+const DRIVE_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyX'];
+function playAgain() { if (state === 'win' && winT > 1.5) { reset(); busts = 0; banner.t = 0; state = 'play'; } }
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const isDrive = DRIVE_KEYS.includes(e.code);
+  if (isDrive) { e.preventDefault(); keys[e.code] = true; }
+  if (e.repeat) return;
+  if (e.code === 'KeyP') { paused = !paused; return; }
+  paused = false;
+  if (state === 'ready' && isDrive) state = 'play';
+  else if (state === 'win') playAgain();
+  else if (e.code === 'KeyR' && state === 'play') { reset(); banner.t = 0; }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; if (state === 'play') paused = true; });
+addEventListener('focus', () => { paused = false; });
+addEventListener('pointerdown', () => { paused = false; playAgain(); });
+
+/* ================= PRE-DRAWN SPRITES ================= */
+function sprite(w, h, fn) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); return c;
+}
+function glow(rgb, a) {
+  return sprite(128, 128, g => {
+    const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, `rgba(${rgb},${a})`); r.addColorStop(0.35, `rgba(${rgb},${a * 0.4})`); r.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  });
+}
+const lampGlow = glow('255,196,120', 0.3), redGlow = glow('255,30,50', 0.75), blueGlow = glow('40,90,255', 0.85), greenGlow = glow('70,255,160', 0.5);
+const beam = sprite(256, 180, (g, w, h) => {
+  const r = g.createRadialGradient(0, h / 2, 6, 0, h / 2, w);
+  r.addColorStop(0, 'rgba(255,240,200,.42)'); r.addColorStop(1, 'rgba(255,240,200,0)');
+  g.fillStyle = r; g.beginPath(); g.moveTo(0, h / 2 - 8); g.lineTo(w, 4); g.lineTo(w, h - 4); g.lineTo(0, h / 2 + 8); g.fill();
+});
+function carSprite(body, stripe, isCop) {           // drawn at 2x, pointing right
+  return sprite(96, 52, g => {
+    g.scale(2, 2); g.translate(24, 13);
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(-22, -10, 46, 23);
+    g.fillStyle = '#090a0e'; for (const x of [-16, 9]) { g.fillRect(x, -11.8, 8, 23.6); }
+    g.fillStyle = body; g.fillRect(-22, -10, 42, 20); g.fillRect(18, -8, 4, 16);
+    if (isCop) { g.fillStyle = '#171b26'; g.fillRect(8, -10, 12, 20); g.fillRect(-22, -10, 9, 20); }
+    else { g.fillStyle = stripe; g.fillRect(-22, -5, 44, 3); g.fillRect(-22, 2, 44, 3); }
+    g.fillStyle = '#10141f'; g.fillRect(-13, -8, 21, 16);
+    g.fillStyle = body; g.fillRect(-9, -7, 11, 14);
+    g.fillStyle = '#6e8fb5'; g.fillRect(4, -7, 3, 14);
+    g.fillStyle = '#fff3c4'; g.fillRect(20, -8, 2, 4); g.fillRect(20, 4, 2, 4);
+    g.fillStyle = '#8c1822'; g.fillRect(-22, -9, 2, 5); g.fillRect(-22, 4, 2, 5);
+  });
+}
+const mySprite = carSprite('#ffb21c', '#2b1b00', false), copSprite = carSprite('#eef2fa', '', true);
+
+const MM = 0.026, MMX = 0.026 * 110, MW = Math.round((PIER_END + 330) * MM), MH = Math.round((NY * P + 220) * MM);
+const miniMap = sprite(MW * 2, MH * 2, g => {
+  g.scale(2 * MM, 2 * MM); g.translate(110, 110);
+  g.fillStyle = '#56617c'; g.fillRect(-110, -110, EX + 110, NY * P + 220);
+  g.fillStyle = '#12304a'; g.fillRect(EX, -110, 2000, NY * P + 220);
+  for (const b of blocks) { g.fillStyle = b.type === 'park' ? '#1d3d2f' : '#1a1f2e'; g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); }
+  g.fillStyle = '#a07d52'; g.fillRect(EX, PIER_Y - 65, PIER_END - EX, 130);
+});
+
+/* ================= SCREEN ================= */
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d', { alpha: false });
+let W = 1, H = 1, S = 1, rs = 1, quality = 1;       // CSS size, world zoom, render scale
+function resize() {
+  W = Math.max(320, innerWidth); H = Math.max(240, innerHeight);
+  S = Math.max(H / 820, W / 1700);
+  viewW = W / S; viewH = H / S;
+  rs = Math.min(1, 1500 / W) * quality;
+  canvas.width = Math.round(W * rs); canvas.height = Math.round(H * rs);
+}
+addEventListener('resize', resize); resize();
+
+const FONT = '"Segoe UI",system-ui,sans-serif';
+function label(t, x, y, size, color, align = 'center') {
+  ctx.font = `800 ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(3, size / 6); ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(5,7,14,.85)'; ctx.strokeText(t, x, y);
+  ctx.fillStyle = color; ctx.fillText(t, x, y);
+}
+
+/* ================= DRAWING THE WORLD ================= */
+const ROOF = ['#252b3d', '#2a2a3c', '#22303c', '#30293a'], WALL = ['#151927', '#181826', '#131d27', '#1d1826'];
+let vx0, vy0, vx1, vy1;
+const seen = r => r.x1 > vx0 && r.x0 < vx1 && r.y1 > vy0 && r.y0 < vy1;
+
+function drawGround() {
+  ctx.fillStyle = '#1d212d'; ctx.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+  for (const b of blocks) if (seen(b)) {
+    const w = b.x1 - b.x0, h = b.y1 - b.y0;
+    ctx.fillStyle = '#343a4b'; ctx.fillRect(b.x0, b.y0, w, h);
+    ctx.fillStyle = b.type === 'park' ? '#17352a' : b.type === 'lot' ? '#222734' : '#282d3c';
+    ctx.fillRect(b.x0 + 12, b.y0 + 12, w - 24, h - 24);
+  }
+  const i0 = clamp(Math.floor(vx0 / P), 0, NX), i1 = clamp(Math.ceil(vx1 / P), 0, NX);
+  const j0 = clamp(Math.floor(vy0 / P), 0, NY), j1 = clamp(Math.ceil(vy1 / P), 0, NY);
+  // Lane lines, then crossings: one path each, so only two strokes per frame.
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.beginPath();
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const x = i * P, y = j * P;
+      for (let d = 0; d < 4; d++) {
+        if (!isOpen(i, j, d)) continue;
+        if (pass === 0) { if (d < 2) { ctx.moveTo(x + DX[d] * 115, y + DY[d] * 115); ctx.lineTo(x + DX[d] * (P - 115), y + DY[d] * (P - 115)); } }
+        else { const a = x + DX[d] * 92, b = y + DY[d] * 92; ctx.moveTo(a - DY[d] * 68, b - DX[d] * 68); ctx.lineTo(a + DY[d] * 68, b + DX[d] * 68); }
+      }
+    }
+    ctx.setLineDash(pass ? [9, 9] : [24, 22]); ctx.lineWidth = pass ? 18 : 3;
+    ctx.strokeStyle = pass ? 'rgba(200,208,225,.16)' : 'rgba(235,200,110,.42)'; ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    ctx.drawImage(lampGlow, i * P - 210, j * P - 210, 280, 280);
+    ctx.drawImage(lampGlow, i * P - 70, j * P - 70, 280, 280);
+  }
+
+  if (vx1 > EX) {
+    ctx.fillStyle = '#0b2136'; ctx.fillRect(EX, vy0, vx1 - EX, vy1 - vy0);
+    ctx.beginPath();
+    for (let y = Math.floor(vy0 / 55) * 55; y < vy1; y += 55) { ctx.moveTo(EX + 40, y); ctx.lineTo(vx1, y); }
+    ctx.setLineDash([26, 70]); ctx.lineDashOffset = Math.sin(clock * 0.7) * 24;
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(110,170,215,.17)'; ctx.stroke();
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    ctx.fillStyle = '#4a5163'; ctx.fillRect(EX, vy0, 14, vy1 - vy0);
+    ctx.fillStyle = '#6a5137'; ctx.fillRect(EX - 6, PIER_Y - PIER_HALF - 8, PIER_END - EX + 14, PIER_HALF * 2 + 16);
+    ctx.beginPath();
+    for (let x = EX + 18; x < PIER_END; x += 24) { ctx.moveTo(x, PIER_Y - PIER_HALF); ctx.lineTo(x, PIER_Y + PIER_HALF); }
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.stroke();
+    ctx.fillStyle = '#b08d5e';
+    ctx.fillRect(EX, PIER_Y - PIER_HALF - 8, PIER_END - EX, 7); ctx.fillRect(EX, PIER_Y + PIER_HALF + 1, PIER_END - EX, 7);
+    const r = 60 + Math.sin(clock * 4) * 8;
+    if (state !== 'win') { ctx.strokeStyle = '#5dffb0'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(PIER_END - 65, PIER_Y, r * 0.8, 0, TAU); ctx.stroke(); }
+    drawBoat();
+  }
+}
+function drawBoat() {
+  const bob = Math.sin(clock * 2) * 2;
+  ctx.save(); ctx.translate(boatX, PIER_Y + bob);
+  if (state === 'win' && winT > 0.6) {
+    ctx.fillStyle = 'rgba(190,225,245,.25)';
+    ctx.beginPath(); ctx.moveTo(-70, -24); ctx.lineTo(-230, -55); ctx.lineTo(-230, 55); ctx.lineTo(-70, 24); ctx.fill();
+  }
+  ctx.drawImage(greenGlow, -170, -130, 340, 260);
+  ctx.fillStyle = '#e9eef5'; ctx.beginPath(); ctx.moveTo(-78, -36); ctx.lineTo(35, -36); ctx.quadraticCurveTo(75, -26, 92, 0);
+  ctx.quadraticCurveTo(75, 26, 35, 36); ctx.lineTo(-78, 36); ctx.fill();
+  ctx.fillStyle = '#9b7650'; ctx.fillRect(-70, -28, 90, 56);
+  ctx.fillStyle = '#c8414b'; ctx.fillRect(22, -22, 28, 44);
+  ctx.fillStyle = '#9fd4f5'; ctx.fillRect(43, -18, 6, 36);
+  if (state === 'win') ctx.drawImage(mySprite, -49, -13, 48, 26);
+  ctx.restore();
+}
+function drawRoute() {
+  if (state === 'win' || route.length < 4) return;
+  ctx.beginPath(); ctx.moveTo(player.rx, player.ry);
+  for (let i = 2; i < Math.min(route.length, 16); i += 2) ctx.lineTo(route[i], route[i + 1]);
+  ctx.lineJoin = 'round'; ctx.lineWidth = 16; ctx.strokeStyle = 'rgba(60,255,160,.13)'; ctx.stroke();
+  ctx.setLineDash([26, 24]); ctx.lineDashOffset = -clock * 70;
+  ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(80,255,170,.6)'; ctx.stroke();
+  ctx.setLineDash([]); ctx.lineDashOffset = 0;
+}
+function drawSkids() {
+  ctx.beginPath();
+  for (let i = 0; i < SK * 4; i += 4) {
+    const x = skid[i], y = skid[i + 1];
+    if ((x || y) && x > vx0 && x < vx1 && y > vy0 && y < vy1) { ctx.moveTo(x, y); ctx.lineTo(skid[i + 2], skid[i + 3]); }
+  }
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(5,6,10,.55)'; ctx.stroke();
+}
+function drawCar(c, img, isCop) {
+  ctx.save(); ctx.translate(c.rx, c.ry); ctx.rotate(c.ra);
+  ctx.globalAlpha = isCop ? 0.55 : 1; ctx.drawImage(beam, 20, -90, 256, 180); ctx.globalAlpha = 1;
+  ctx.drawImage(img, -24, -13, 48, 26);
+  if (c.braking) { ctx.fillStyle = '#ff3040'; ctx.fillRect(-23, -9, 3, 6); ctx.fillRect(-23, 3, 3, 6); }
+  if (isCop) {
+    const f = flash(c);
+    ctx.fillStyle = f ? '#ff2840' : '#4a0d18'; ctx.fillRect(-6, -8, 5, 8);
+    ctx.fillStyle = f ? '#101c50' : '#3c78ff'; ctx.fillRect(-6, 0, 5, 8);
+  }
+  ctx.restore();
+}
+const flash = c => ((clock * 2.6 + c.id * 0.3) % 1) < 0.5;
+
+const visible = [];
+function drawBuildings() {
+  // Roofs lean away from the camera, which gives height without any real 3D.
+  visible.length = 0;
+  for (const b of buildings) if (seen(b)) {
+    const dx = (b.x0 + b.x1) / 2 - cam.x, dy = (b.y0 + b.y1) / 2 - cam.y;
+    b.d = dx * dx + dy * dy; visible.push(b);
+  }
+  visible.sort((a, b) => b.d - a.d);
+  const cx = cam.x, cy = cam.y, windows = quality > 0.7;
+  for (const b of visible) {
+    const m = 1 + b.h, x0 = cx + (b.x0 - cx) * m, x1 = cx + (b.x1 - cx) * m, y0 = cy + (b.y0 - cy) * m, y1 = cy + (b.y1 - cy) * m;
+    const L = cx < b.x0, Rr = cx > b.x1, T = cy < b.y0, Bt = cy > b.y1;
+    ctx.fillStyle = WALL[b.tone]; ctx.beginPath();
+    if (L || Rr) { const g = L ? b.x0 : b.x1, r = L ? x0 : x1; ctx.moveTo(g, b.y0); ctx.lineTo(r, y0); ctx.lineTo(r, y1); ctx.lineTo(g, b.y1); ctx.closePath(); }
+    ctx.fill(); ctx.beginPath();
+    if (T || Bt) { const g = T ? b.y0 : b.y1, r = T ? y0 : y1; ctx.moveTo(b.x0, g); ctx.lineTo(x0, r); ctx.lineTo(x1, r); ctx.lineTo(b.x1, g); ctx.closePath(); }
+    ctx.fill();
+    if (windows && (L || Rr || T || Bt)) {
+      const n = 1 + b.h * 0.55, wx = v => cx + (v - cx) * n, wy = v => cy + (v - cy) * n;
+      ctx.beginPath();
+      if (L || Rr) { const x = wx(L ? b.x0 : b.x1); ctx.moveTo(x, wy(b.y0) + 12); ctx.lineTo(x, wy(b.y1) - 12); }
+      if (T || Bt) { const y = wy(T ? b.y0 : b.y1); ctx.moveTo(wx(b.x0) + 12, y); ctx.lineTo(wx(b.x1) - 12, y); }
+      ctx.setLineDash([9, 13, 9, 31]); ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,212,130,.55)'; ctx.stroke(); ctx.setLineDash([]);
+    }
+    const w = x1 - x0, h = y1 - y0;
+    ctx.fillStyle = ROOF[b.tone]; ctx.fillRect(x0, y0, w, h);
+    ctx.lineWidth = b.neon ? 4 : 2; ctx.strokeStyle = b.neon || '#3d455d'; ctx.strokeRect(x0 + 3, y0 + 3, w - 6, h - 6);
+    ctx.fillStyle = '#1a1f2d'; ctx.fillRect(x0 + w * b.ax, y0 + h * b.ay, 34, 26);
+    ctx.fillStyle = '#3a4258'; ctx.fillRect(x0 + w * b.ax + 4, y0 + h * b.ay + 4, 26, 18);
+  }
+}
+
+/* ================= HUD ================= */
+function drawBoatMarker() {
+  if (state === 'win') return;
+  const sx = (boatX - cam.x) * S + W / 2, sy = (PIER_Y - cam.y) * S + H / 2;
+  const pulse = 1 + Math.sin(performance.now() / 160) * 0.08, dist = Math.round(remaining / 10) + ' m';
+  let x, y, a;
+  if (sx > 60 && sx < W - 60 && sy > 110 && sy < H - 60) { x = sx; y = sy - 62 * S + Math.sin(performance.now() / 200) * 6; a = Math.PI / 2; }
+  else {
+    const dx = sx - W / 2, dy = sy - H / 2, t = Math.min((W / 2 - 46) / (Math.abs(dx) || 1), (H / 2 - 46) / (Math.abs(dy) || 1));
+    x = W / 2 + dx * t; y = H / 2 + dy * t; a = Math.atan2(dy, dx);
+  }
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(pulse, pulse);
+  ctx.beginPath(); ctx.moveTo(26, 0); ctx.lineTo(-14, -21); ctx.lineTo(-5, 0); ctx.lineTo(-14, 21); ctx.closePath();
+  ctx.fillStyle = '#4dffa6'; ctx.strokeStyle = '#04130c'; ctx.lineWidth = 4; ctx.stroke(); ctx.fill(); ctx.restore();
+  const lx = clamp(x - Math.cos(a) * 66, 60, W - 60), ly = y - Math.sin(a) * 46;
+  label('BOAT', lx, ly - 10, 19, '#4dffa6'); label(dist, lx, ly + 11, 16, '#eafff4');
+}
+function drawMiniMap() {
+  const x0 = 16, y0 = H - MH - 16, X = x => x0 + x * MM + MMX, Y = y => y0 + y * MM + MMX;
+  ctx.fillStyle = 'rgba(6,8,16,.85)'; ctx.fillRect(x0 - 4, y0 - 4, MW + 8, MH + 8);
+  ctx.globalAlpha = 0.9; ctx.drawImage(miniMap, x0, y0, MW, MH); ctx.globalAlpha = 1;
+  if (state !== 'win') {
+    ctx.beginPath(); ctx.moveTo(X(player.rx), Y(player.ry));
+    for (let i = 2; i < route.length; i += 2) ctx.lineTo(X(route[i]), Y(route[i + 1]));
+    ctx.lineWidth = 2; ctx.strokeStyle = '#4dffa6'; ctx.stroke();
+  }
+  const dot = (x, y, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
+  for (const c of cops) dot(X(c.rx), Y(c.ry), 3.5, flash(c) ? '#ff4055' : '#5b8dff');
+  const bx = Math.min(X(boatX), x0 + MW - 5);
+  dot(bx, Y(PIER_Y), 6 + Math.sin(performance.now() / 180) * 1.5, '#4dffa6');
+  if (state !== 'win') { dot(X(player.rx), Y(player.ry), 5, '#08090e'); dot(X(player.rx), Y(player.ry), 3.8, '#ffc23a'); }
+}
+function drawHud() {
+  drawMiniMap(); drawBoatMarker();
+  const u = clamp(W / 1200, 0.6, 1.25);
+  if (boxed > 0.15 && state === 'play') {
+    const x = (player.rx - cam.x) * S + W / 2, y = (player.ry - cam.y) * S + H / 2;
+    ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.arc(x, y, 54, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = '#ff4055'; ctx.beginPath(); ctx.arc(x, y, 54, -TAU / 4, -TAU / 4 + TAU * boxed / BUST_SECONDS); ctx.stroke();
+    label('BOXED IN! BREAK OUT!', x, y - 80, 24 * u, '#ff6b7a');
+  }
+  if (state === 'win') {
+    label('YOU ESCAPED!', W / 2, H * 0.24, 68 * u, '#4dffa6');
+    label(busts ? `Busted ${busts} time${busts > 1 ? 's' : ''} on the way` : 'Not busted once', W / 2, H * 0.24 + 56 * u, 24 * u, '#fff');
+    if (winT > 1.5) label('Press any key to play again', W / 2, H * 0.24 + 94 * u, 20 * u, '#c5d0e6');
+  } else if (banner.t > 0 && state === 'play') {
+    ctx.globalAlpha = Math.min(1, banner.t * 2);
+    label(banner.text, W / 2, H * 0.2, 60 * u, banner.color); label(banner.sub, W / 2, H * 0.2 + 48 * u, 23 * u, '#fff');
+    ctx.globalAlpha = 1;
+  }
+  if (state === 'ready') {
+    label('REACH THE BOAT', W / 2, H * 0.2, 60 * u, '#4dffa6');
+    label('Follow the green line. Don\'t let the cops box you in.', W / 2, H * 0.2 + 50 * u, 23 * u, '#fff');
+    label('Start driving when ready', W / 2, H * 0.2 + 86 * u, 20 * u, '#ffd24a');
+  }
+  if (state === 'ready' || (state === 'play' && hintT > 0))
+    label('Arrows or WASD: drive     Space or X: handbrake slide     R: restart     P: pause', W / 2 + (W > 900 ? 90 : 0), H - 28, 16 * u, '#d5deef');
+  if (paused) {
+    ctx.fillStyle = 'rgba(5,7,14,.6)'; ctx.fillRect(0, 0, W, H);
+    label('PAUSED', W / 2, H / 2 - 16, 56 * u, '#fff'); label('Press any key to carry on', W / 2, H / 2 + 34, 20 * u, '#c5d0e6');
+  }
+}
+
+/* ================= FRAME ================= */
+function render(alpha, dt) {
+  for (const c of [player, ...cops]) {
+    c.rx = c.px + (c.x - c.px) * alpha; c.ry = c.py + (c.y - c.py) * alpha; c.ra = c.pa + (c.a - c.pa) * alpha;
+  }
+  let tx = player.rx + player.vx * 0.3, ty = player.ry + player.vy * 0.22;
+  if (state === 'win') { tx = Math.min(boatX, PIER_END + 250); ty = PIER_Y; }
+  tx = clamp(tx, -420 + viewW / 2, PIER_END + 700 - viewW / 2); ty = clamp(ty, -420 + viewH / 2, NY * P + 420 - viewH / 2);
+  const f = 1 - Math.exp(-4.5 * dt);
+  if (Math.abs(tx - cam.x) > 1200 || Math.abs(ty - cam.y) > 1200) { cam.x = tx; cam.y = ty; }
+  else { cam.x += (tx - cam.x) * f; cam.y += (ty - cam.y) * f; }
+
+  const ox = paused ? 0 : rnd(-shake, shake), oy = paused ? 0 : rnd(-shake, shake), k = S * rs;
+  vx0 = cam.x - viewW / 2 - 12; vx1 = cam.x + viewW / 2 + 12; vy0 = cam.y - viewH / 2 - 12; vy1 = cam.y + viewH / 2 + 12;
+  ctx.setTransform(k, 0, 0, k, canvas.width / 2 - (cam.x + ox) * k, canvas.height / 2 - (cam.y + oy) * k);
+  drawGround(); drawRoute(); drawSkids();
+  for (const c of parked) if (c.x > vx0 - 20 && c.x < vx1 + 20 && c.y > vy0 - 30 && c.y < vy1 + 30) {
+    ctx.fillStyle = c.c; ctx.fillRect(c.x - 10, c.y - 21, 20, 42);
+    ctx.fillStyle = '#121622'; ctx.fillRect(c.x - 8, c.y - 10, 16, 21);
+    ctx.fillStyle = c.c; ctx.fillRect(c.x - 7, c.y - 5, 14, 12);
+  }
+  for (const c of cops) if (inView(c.rx, c.ry, 280)) drawCar(c, copSprite, true);
+  if (state !== 'win') drawCar(player, mySprite, false);
+  for (const q of parts) {
+    if (q.smoke) { ctx.fillStyle = `rgba(190,200,220,${(q.t / q.l * 0.22).toFixed(3)})`; ctx.beginPath(); ctx.arc(q.x, q.y, 6 + (1 - q.t / q.l) * 13, 0, TAU); ctx.fill(); }
+    else { ctx.fillStyle = q.t > 0.2 ? '#fff0b0' : '#ff9a3c'; ctx.fillRect(q.x - 2, q.y - 2, 4, 4); }
+  }
+  for (const t of trees) if (t.x > vx0 - 40 && t.x < vx1 + 40 && t.y > vy0 - 40 && t.y < vy1 + 40) {
+    const x = cam.x + (t.x - cam.x) * 1.03, y = cam.y + (t.y - cam.y) * 1.03;
+    ctx.fillStyle = '#0f261d'; ctx.beginPath(); ctx.arc(x, y, t.r, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#23513b'; ctx.beginPath(); ctx.arc(x - 3, y - 3, t.r * 0.72, 0, TAU); ctx.fill();
+  }
+  drawBuildings();
+  // Police light spills over everything, so you see them coming round corners.
+  ctx.globalCompositeOperation = 'lighter';
+  for (const c of cops) if (inView(c.rx, c.ry, 190)) ctx.drawImage(flash(c) ? redGlow : blueGlow, c.rx - 170, c.ry - 170, 340, 340);
+  ctx.globalCompositeOperation = 'source-over';
+  for (const c of cops) if (c.stun > 0) for (let i = 0; i < 3; i++) {
+    const a = clock * 6 + i * TAU / 3;
+    ctx.fillStyle = '#ffe14a'; ctx.fillRect(c.rx + Math.cos(a) * 24 - 3, c.ry + Math.sin(a) * 13 - 3, 6, 6);
+  }
+  for (const q of popups) { ctx.globalAlpha = Math.min(1, q.t * 2.5); label(q.text, q.x, q.y, 19, '#fff'); }
+  ctx.globalAlpha = 1;
+  ctx.setTransform(rs, 0, 0, rs, 0, 0);
+  drawHud();
+}
+
+let last = 0, acc = 0, slowT = 0, slowN = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const raw = (now - last) / 1000; last = now;
+  const dt = clamp(raw, 0, 0.1);
+  if (!paused && state !== 'ready') {
+    acc += dt;
+    while (acc >= STEP) { acc -= STEP; step(STEP); }
+  }
+  render(state === 'ready' ? 1 : acc / STEP, dt);
+  // If this machine can't keep up, quietly lower the render resolution.
+  if (raw < 0.25) { slowT += raw; slowN++; }
+  if (slowN >= 75) {
+    if (slowT / slowN > 0.0215 && quality > 0.56) { quality -= 0.15; resize(); }
+    slowT = slowN = 0;
+  }
+}
+reset();
+requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
