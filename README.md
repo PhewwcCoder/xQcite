@@ -131,7 +131,21 @@ The clean prompt is made from the checked receipt, so the two always match. The 
 
 ## Does it work?
 
-**It translates well in our practice cases. We have not yet shown that it beats a simple "clean this up" prompt.**
+**It keeps your requirements well, but in our first comparison it did not lead to better games.**
+
+### Mini-game test
+
+We gave Haiku 5.5 the same rant in three ways and built nine small frog games. They were scored and played without knowing which was which.
+
+| Average of 3 games | Raw rant | One-line cleanup | xQcite |
+|---|---|---|---|
+| Checklist, out of 11 | 10.67 | 10.67 | 11.00 |
+| Player rating, 1 to 5 | 2.44 | 2.11 | 2.44 |
+| Extra time to translate | none | 4 s | 33 s |
+
+Haiku understood this rant without help. This was one rant, three games per group and one player, so it does not settle the question. Longer and more confusing rants are still untested. [See every score](evals/results/minigame-haiku/README.md).
+
+### Translation practice runs
 
 | Final practice round, 23 December 2026 | Haiku 5.5 | Opus 5.6 |
 |---|---|---|
@@ -141,19 +155,18 @@ The clean prompt is made from the checked receipt, so the two always match. The 
 
 Earlier rounds did fail, and the skill was changed to fix them. The assistant that wrote the skill also judged these runs, so treat them as a sign that it works, not as proof. The [results log](evals/results/README.md) has every failure and raw output.
 
-**Next test:** build the same mini game from the raw rant, a one-line cleanup and xQcite, then compare the games without knowing which is which. The result goes here, whether xQcite wins or loses.
-
 ## Known limits
 
 - The script proves that a requirement has a source. It cannot prove that the source was understood correctly, so read the receipt.
 - Codex, macOS, Linux, languages other than English and very long rants are untested.
-- If your request is already clear, you probably don't need this.
+- If your request is short or already clear, you probably don't need this. A good model may understand it as it is.
 
 ## Project status
 
 - [x] Study real stream prompts and earlier tools ([findings](docs/evidence.md))
 - [x] Skill, checker, modes and developer word list
-- [ ] Mini-game test and comparison with simpler prompts
+- [x] First mini-game test: no clear advantage ([results](evals/results/minigame-haiku/README.md))
+- [ ] Comparison on longer, more confusing rants
 - [ ] Interactive demo page
 - [ ] Testing in Codex, macOS and Linux
 

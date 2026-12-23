@@ -248,7 +248,7 @@ State that this is an unofficial fan project with no endorsement from xQc. Do no
 
 **Stage 2: Working core.** Done on 23 December 2026. See `evals/results/README.md`.
 
-**Stage 3: Evaluation.** Tell the user how many model runs you plan and the likely usage or cost, and wait for a yes. Run the mini-game test first, because it is the quickest way to learn whether this helps. Then run the comparison, apply the decision rule and give your recommendation. **Stop here for the user's decision.**
+**Stage 3: Evaluation.** The Haiku mini-game test was run on 23 December 2026 and showed no clear advantage. See `evals/results/minigame-haiku/README.md`. The held-out comparison has not been run. Never run anything that could charge the user's card. Tell the user how many model runs you plan and the likely usage or cost, and wait for a yes. Run the mini-game test first, because it is the quickest way to learn whether this helps. Then run the comparison, apply the decision rule and give your recommendation. **Stop here for the user's decision.**
 
 **Stage 4: Demo and README.** A first README was published early, on 23 December 2026, at the user's request. Update it in the same commit as every change that users would notice. Build the demo after the user agrees to continue, then open the README with its clip. Check the page in a real browser at desktop and phone sizes.
 
