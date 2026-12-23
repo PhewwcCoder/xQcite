@@ -1,0 +1,15 @@
+{
+  "id": "T1",
+  "model": "claude-haiku-5-5",
+  "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.",
+  "expected": "Movement plus exactly two slow enemies. Bosses stay excluded.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nGet player movement right and add exactly two slow enemies for testing dodging, with no bosses.\n\nDO\n[R1] Get player movement right. << \"Just get movement right.\"\n[R2] Add two slow enemies so the user can test dodging. << \"Actually put two slow enemies in so I can test dodging.\"\n\nKEEP\n[K1] No bosses. << \"Still no bosses.\"\n\nCHANGED\n\"Skip enemies today.\" -> R2\n\nCHECK\n[V1] Move the player around. The movement should feel right to the user. (R1)\n[V2] Look at the game screen. There should be exactly two enemies, and they should move slowly. (R2)\n[V3] Play through the level. No boss should appear. (K1)\n\nUNCLEAR\n[Q1] Where is the game project folder? The current folder has no game code I can see.\n[Q2] What is wrong with the movement right now? Naming one thing lets the fix target it.\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nI read \"Skip enemies today\" as replaced by \"put two slow enemies in,\" since the later line names the enemies. \"Still no bosses\" stays as a limit.\n\nI didn't set a mode, so I used `balanced`.\n\nTwo questions before I can build this:\n1. Where is the game project folder? The current folder has no game code I can see.\n2. What is wrong with the movement right now?\n\nDo you want me to run this once you answer those, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Get player movement right and add exactly two slow enemies for testing dodging, with no bosses.\n\nBuild:\n1. Get player movement right.\n2. Add two slow enemies so the user can test dodging.\n\nKeep, avoid or leave for later:\n- No bosses.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Move the player around. The movement should feel right to the user.\n- Look at the game screen. There should be exactly two enemies, and they should move slowly.\n- Play through the level. No boss should appear.\n\nStill unclear:\n- Where is the game project folder? The current folder has no game code I can see.\n- What is wrong with the movement right now? Naming one thing lets the fix target it."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 14,
+  "costUsd": 0.00547629,
+  "outputTokens": 2733
+}

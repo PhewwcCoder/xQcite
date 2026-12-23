@@ -1,0 +1,16 @@
+{
+  "id": "T2",
+  "model": "claude-haiku-5-5",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "```text\nMODE: max << \"Get everyone on this\"\n\nGOAL\nMake three lighting options for the scene.\n\nDO\n[R1] Make three lighting options. << \"I need three lighting options\"\n\nKEEP\n[K1] Never run more than one render at a time. << \"only run one render at a time\" + \"My laptop is dying\"\n\nRUN\n[L1] Use several helpers, but send all renders through one queue. << \"Get everyone on this\" + \"only run one render at a time\"\n\nCHECK\n[V1] Three separate lighting setups exist, each with its own preview image. (R1)\n[V2] Renders finish one after another, never overlapping. (K1)\n\nUNCLEAR\n[Q1] What is being lit: a 3D scene, a photo, a video, or something else, and which file or project holds it? The working folder is empty.\n[Q2] Which program should render it, such as Blender or Three.js?\n\nIDEAS\nSave each lighting option as a named preset so you can switch between them later.\n```\n\nCheck result: PASS, 0 errors, 0 warnings. I read \"Get everyone on this\" as a request for several helpers, and \"only run one render at a time\" as a hard limit that overrides the helpers. The working folder is empty, so I can't tell what to light.\n\nBefore I start, I need to know:\n1. What is being lit (a 3D scene, a photo, a video, or something else), and where is the file or project?\n2. Which program should do the rendering?\n\nDo you want me to run this once you answer those, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "Exit code 1\nFAIL  1 errors, 0 warnings\nRant: matches what the user typed\nERROR  K1 says 2, but its quote does not.",
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Make three lighting options for the scene.\n\nBuild:\n1. Make three lighting options.\n\nKeep, avoid or leave for later:\n- Never run more than one render at a time.\n\nHow to work:\n- Use several helpers, but send all renders through one queue.\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nCheck before you finish:\n- Three separate lighting setups exist, each with its own preview image.\n- Renders finish one after another, never overlapping.\n\nStill unclear:\n- What is being lit: a 3D scene, a photo, a video, or something else, and which file or project holds it? The working folder is empty.\n- Which program should render it, such as Blender or Three.js?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 21,
+  "costUsd": 0.007357110000000001,
+  "outputTokens": 4418
+}

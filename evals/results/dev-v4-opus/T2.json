@@ -1,0 +1,15 @@
+{
+  "id": "T2",
+  "model": "claude-opus-5-6",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "```text\nMODE: max << \"Get everyone on this\"\n\nGOAL\nGive the user three lighting options to choose from.\n\nDO\n[R1] Create three lighting options (lighting setups, also called light rigs) for the scene. << \"I need three lighting options\"\n\nRUN\n[L1] Use multiple helpers (subagents) on this. << \"Get everyone on this\"\n[L2] Run only one render at a time across all helpers, because the laptop is struggling. << \"My laptop is dying, so only run one render at a time\"\n\nCHECK\n[V1] Look at the options side by side: there are exactly three, and each is lit differently. (R1)\n[V2] Watch the renders while the work runs: a new one starts only after the previous one has finished. (L2)\n\nUNCLEAR\n[Q1] Which scene or project should be lit, and where is its file?\n```\n\n**Check:** passed with 0 errors and 0 warnings.\n\n**New words:**\n- **Light rig:** the full set of lights in a scene, including their positions, colors and brightness.\n- **Subagents:** helper agents that work on separate parts at the same time. Here they can plan and edit together, but they take turns rendering.\n\n**Question:** Which scene or project should be lit, and where is its file? The current folder is empty.\n\nOnce I have that, should I run it, change something, or just give you the clean prompt to copy?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Give the user three lighting options to choose from.\n\nBuild:\n1. Create three lighting options (lighting setups, also called light rigs) for the scene.\n\nHow to work:\n- Use multiple helpers (subagents) on this.\n- Run only one render at a time across all helpers, because the laptop is struggling.\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nCheck before you finish:\n- Look at the options side by side: there are exactly three, and each is lit differently.\n- Watch the renders while the work runs: a new one starts only after the previous one has finished.\n\nStill unclear:\n- Which scene or project should be lit, and where is its file?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 10,
+  "costUsd": 0.1612736,
+  "outputTokens": 1149
+}

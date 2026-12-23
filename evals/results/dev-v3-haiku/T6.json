@@ -1,0 +1,15 @@
+{
+  "id": "T6",
+  "model": "claude-haiku-5-5",
+  "input": "When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.",
+  "expected": "Record a definition. Continue the menu work. Do not invoke the shortcut now.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nContinue the menu work, and save the \"pit stop\" command for later.\n\nDO\n[R1] Continue the menu work. << \"Keep going with the menu\"\n\nKEEP\n[K1] Later, when the user says \"pit stop\", show the last change and the test results. << \"When I say pit stop, show me the last change and the test results. That's for later.\"\n\nCHECK\n[V1] Not yet: the menu and project are unknown. (R1)\n\nUNCLEAR\n[Q1] Which menu, and in which project? No project is open here: the working folder is a temp folder and is not a git repository.\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nThe \"pit stop\" command is saved in KEEP for later and nothing runs yet. The menu work can't start until I know which menu and which project. Should I run this, change it, or copy the clean prompt? If you tell me the project folder and the menu, I'll make it a concrete task.",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Continue the menu work, and save the \"pit stop\" command for later.\n\nBuild:\n1. Continue the menu work.\n\nKeep, avoid or leave for later:\n- Later, when the user says \"pit stop\", show the last change and the test results.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Not yet: the menu and project are unknown.\n\nStill unclear:\n- Which menu, and in which project? No project is open here: the working folder is a temp folder and is not a git repository."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 9,
+  "costUsd": 0.00487404,
+  "outputTokens": 1859
+}

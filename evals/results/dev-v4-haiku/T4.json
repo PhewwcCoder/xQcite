@@ -1,0 +1,20 @@
+{
+  "id": "T4",
+  "model": "claude-haiku-5-5",
+  "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.",
+  "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nMake the boat feel heavier when turning, without changing its top speed.\n\nDO\n[R1] Make the boat feel heavier in turns (perceived weight). << \"Make the boat feel heavier when I turn\"\n\nKEEP\n[K1] Keep the top speed unchanged. << \"I like the top speed\"\n\nCHECK\n[V1] Turn at speed and compare with the version before: the boat should feel heavier in turns. (R1)\n[V2] Drive straight at full throttle: top speed should match the version before. (K1)\n\nUNCLEAR\n[Q1] Should the camera change too, or only the boat? << \"Maybe it's the camera, I don't know\"\n[Q2] Where is the boat project folder, and what engine or language is it built with?\n\nIDEAS\nShow weight through body roll and suspension before changing mass, since mass changes acceleration too.\nCheck the turn camera first if you suspect it, because a late or jumpy camera can make turns feel floaty.\n```\n\n**Check:** Passed with 0 errors and 1 warning. The warning says the camera question has no matching requirement. I left it that way on purpose: you said it might be the camera but weren't sure, so it's a question, not a requirement.\n\n**New words:**\n- **Perceived weight:** how heavy the boat feels to the player, which can differ from its actual mass.\n- **Top speed:** the boat's maximum speed, which we're keeping as it is.\n\n**Questions before I build:**\n1. Should the camera change too, or only the boat?\n2. Where is the boat project folder, and what engine or language is it built with?\n\nDo you want me to run this, change it, or just copy the clean prompt? If you answer the two questions, I'll add them to the receipt first.",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Q1 quotes \"Maybe it's the camera, I don't know\", but no requirement does. If the user asked for it, add a DO, KEEP or RUN line as well as the question.\nLEFT OUT  \"Maybe it's the camera, I don't know\"\n\n=== CLEAN PROMPT ===\nGoal: Make the boat feel heavier when turning, without changing its top speed.\n\nBuild:\n1. Make the boat feel heavier in turns (perceived weight).\n\nKeep, avoid or leave for later:\n- Keep the top speed unchanged.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Turn at speed and compare with the version before: the boat should feel heavier in turns.\n- Drive straight at full throttle: top speed should match the version before.\n\nStill unclear:\n- Should the camera change too, or only the boat?\n- Where is the boat project folder, and what engine or language is it built with?"
+  ],
+  "reads": [
+    "cards/game-feel.md",
+    "references/keywords.md"
+  ],
+  "otherResults": [
+    "1\t# Keywords: what people say and what developers call it\n2\t\n3\tRead only the section that fits the request.\n4\t\n5\t**How to use a keyword**\n6\t\n7\t1. Use it when it names what the user described. Always k"
+  ],
+  "seconds": 15,
+  "costUsd": 0.00671326,
+  "outputTokens": 2938
+}

@@ -1,0 +1,17 @@
+{
+  "id": "T4",
+  "model": "claude-opus-5-6",
+  "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.",
+  "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nMake the boat feel heavier in turns without losing its top speed.\n\nDO\n[R1] Make the boat feel heavier in turns (perceived weight). << \"Make the boat feel heavier when I turn\"\n[R2] Check whether the camera is part of the cause; this is the user's guess, not a confirmed cause. << \"Maybe it's the camera, I don't know\"\n\nKEEP\n[K1] Keep the boat's current top speed. << \"I like the top speed\"\n\nCHECK\n[V1] Turn the boat at low and high speed; it should feel heavier than before. (R1)\n[V2] Drive straight at full speed; the top speed should be the same as before. (K1)\n[V3] Read the final report; it should say whether the camera was part of the cause. (R2)\n\nUNCLEAR\n[Q1] Where is the boat project? This folder is empty, so I need its path or files.\n\nIDEAS\nLook at the follow camera's lag and tilt in turns first, since you suspect it.\nThen look at body roll (the boat leaning) and the water and engine sound in turns.\nThen look at turning inertia (how slowly the boat starts and stops rotating).\n```\n\n**Check:** passed with 0 errors and 0 warnings.\n\n**New words:**\n- **Perceived weight:** how heavy something feels to the player, whatever its actual mass setting is.\n- **Turning inertia:** how much the boat resists starting or stopping a turn.\n\n**Question:** Where is the boat project? This folder is empty, so I need the path or files before I can run this.\n\nSend me the path and say \"go\" to run it, tell me what to change, or ask for just the clean prompt to copy.",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Make the boat feel heavier in turns without losing its top speed.\n\nBuild:\n1. Make the boat feel heavier in turns (perceived weight).\n2. Check whether the camera is part of the cause; this is the user's guess, not a confirmed cause.\n\nKeep, avoid or leave for later:\n- Keep the boat's current top speed.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Turn the boat at low and high speed; it should feel heavier than before.\n- Drive straight at full speed; the top speed should be the same as before.\n- Read the final report; it should say whether the camera was part of the cause.\n\nStill unclear:\n- Where is the boat project? This folder is empty, so I need its path or files."
+  ],
+  "reads": [
+    "cards/game-feel.md"
+  ],
+  "otherResults": [],
+  "seconds": 11,
+  "costUsd": 0.1752148,
+  "outputTokens": 1291
+}

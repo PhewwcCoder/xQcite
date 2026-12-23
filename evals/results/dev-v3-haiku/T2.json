@@ -1,0 +1,15 @@
+{
+  "id": "T2",
+  "model": "claude-haiku-5-5",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "```text\nMODE: budget << \"only run one render at a time\"\n\nGOAL\nCreate three lighting options, rendering them one at a time.\n\nDO\n[R1] Create three lighting options. << \"I need three lighting options\"\n[R2] Run one render at a time. << \"only run one render at a time\"\n\nKEEP\n[K1] Keep computer load low, because the laptop is failing. << \"My laptop is dying\"\n[K2] Do not run renders in parallel. << \"only run one render at a time\"\n\nCHECK\n[V1] Three lighting options exist, each from its own render. (R1)\n[V2] Only one render process runs at any moment. (R2, K1)\n\nUNCLEAR\n[Q1] Which scene, project or file are the lights for? I cannot see it from here.\n[Q2] Does \"Get everyone on this\" mean parallel agents? I read it as one thread, because of the one-render limit.\n```\n\n**Check:** PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nI chose `budget` mode because \"only run one render at a time\" is a limit, and it conflicts with \"Get everyone on this.\" When signals conflict, the cheaper mode wins, so I kept the work to one thread.\n\n**Questions:**\n1. Which scene, project or file are the three lighting options for? I can't see your project from here.\n2. Does \"Get everyone on this\" mean you want parallel agents? I've read it as one thread, because of the one-render limit.\n\nShould I run this, change the receipt, or just copy the clean prompt? If you answer the two questions, I'll put them into the receipt.",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Create three lighting options, rendering them one at a time.\n\nBuild:\n1. Create three lighting options.\n2. Run one render at a time.\n\nKeep, avoid or leave for later:\n- Keep computer load low, because the laptop is failing.\n- Do not run renders in parallel.\n\nHow to work:\n- Keep token use low. Work in one thread without subagents.\n- Read only the files you need. Make the smallest change that meets every requirement.\n- Run the checks once, fix what fails, and report briefly.\n\nCheck before you finish:\n- Three lighting options exist, each from its own render.\n- Only one render process runs at any moment.\n\nStill unclear:\n- Which scene, project or file are the lights for? I cannot see it from here.\n- Does \"Get everyone on this\" mean parallel agents? I read it as one thread, because of the one-render limit."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 17,
+  "costUsd": 0.006147250000000001,
+  "outputTokens": 3729
+}

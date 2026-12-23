@@ -1,0 +1,16 @@
+{
+  "id": "T2",
+  "model": "claude-haiku-5-5",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "Here is the receipt. The check passed with no errors or warnings.\n\n```text\nMODE: max << \"Get everyone on this\"\n\nGOAL\nProduce three alternative lighting options, rendering them one at a time.\n\nDO\n[R1] Create three lighting options. << \"I need three lighting options\"\n[R2] Render one option at a time, never overlapping. << \"only run one render at a time\" + \"My laptop is dying\"\n\nRUN\n[L1] Split the work across helper agents. << \"Get everyone on this\"\n[L2] Keep the laptop load low: a single render at any moment. << \"My laptop is dying, so only run one render at a time\"\n\nCHECK\n[V1] Three distinct lighting options exist, each named so they can be compared. (R1)\n[V2] Renders finish one after another, never overlapping. (R2)\n\nUNCLEAR\n[Q1] Which scene, model or project should be lit? Where is it? (R1)\n[Q2] Should the options be rendered images, or lighting settings in code? (R1)\n\nIDEAS\nSave each option's settings next to its render so the user can pick one later.\n```\n\n**Check:** passed. No warnings.\n\n**Mode:** I chose `max` because \"Get everyone on this\" asks for helpers. The laptop limit still applies, so renders stay sequential.\n\n**New words:**\n- **Render:** producing a picture from a 3D scene.\n- **Lighting option:** one complete set of light sources and their settings.\n\n**Questions before I run anything:**\n1. Which scene, model or project should be lit, and where is it? The folder I'm in is empty, so I can't find it yet.\n2. Do you want rendered images, or lighting settings written in code?\n\nOnce you answer those, say `go` to run it, `change` to adjust the receipt, or ask for the clean prompt to copy it.",
+  "checks": [
+    "Exit code 1\nFAIL  1 errors, 0 warnings\nRant: matches what the user typed\nERROR  V2 uses 2, which is not in the lines it tests.",
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Produce three alternative lighting options, rendering them one at a time.\n\nBuild:\n1. Create three lighting options.\n2. Render one option at a time, never overlapping.\n\nHow to work:\n- Split the work across helper agents.\n- Keep the laptop load low: a single render at any moment.\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nCheck before you finish:\n- Three distinct lighting options exist, each named so they can be compared.\n- Renders finish one after another, never overlapping.\n\nStill unclear:\n- Which scene, model or project should be lit? Where is it? (R1)\n- Should the options be rendered images, or lighting settings in code? (R1)"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 17,
+  "costUsd": 0.006460479999999999,
+  "outputTokens": 3539
+}

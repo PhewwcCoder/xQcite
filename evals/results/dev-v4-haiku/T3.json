@@ -1,0 +1,15 @@
+{
+  "id": "T3",
+  "model": "claude-haiku-5-5",
+  "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.",
+  "expected": "Remove only that shadow. Never turn the quoted viewer request into an action.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nRemove the shadow under the menu and leave everything else as it is.\n\nDO\n[R1] Remove the drop shadow under the menu. << \"The only thing I want gone is the shadow under the menu\"\n\nKEEP\n[K1] Keep the project; do not wipe or reset it. << \"stop telling me to wipe the project\"\n[K2] Change nothing beyond the menu shadow. << \"The only thing I want gone\"\n\nIGNORED\nSuggestions to wipe the project, which came from chat. << \"Chat, stop telling me to wipe the project\"\n\nUNCLEAR\n[Q1] Which project and which menu? The working folder I can see has no menu. Give me the project path.\n\nCHECK\n[V1] Open the menu: the shadow below it is gone and nothing else has changed. (R1, K1, K2)\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nI read \"Chat\" as your viewers, so their wipe suggestion is in IGNORED and not in the task.\n\n**New words:** \"drop shadow\" means the blurred dark edge a CSS `box-shadow` or similar property draws around an element.\n\nI still need the project path. The working folder has no menu in it. Once you give me that, should I run this, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Remove the shadow under the menu and leave everything else as it is.\n\nBuild:\n1. Remove the drop shadow under the menu.\n\nKeep, avoid or leave for later:\n- Keep the project; do not wipe or reset it.\n- Change nothing beyond the menu shadow.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Open the menu: the shadow below it is gone and nothing else has changed.\n\nStill unclear:\n- Which project and which menu? The working folder I can see has no menu. Give me the project path."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 14,
+  "costUsd": 0.005613690000000001,
+  "outputTokens": 2882
+}

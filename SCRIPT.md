@@ -82,6 +82,14 @@ Try suspension travel, body roll and camera lag before raising mass, which could
 
 You may refine this format if building the checker exposes a problem. Keep the quotes, the separate IDEAS section and the CHANGED section.
 
+### Modes and setup
+
+These were added in stage 2. `skills/xqcite/SKILL.md` is now the source of truth for the format.
+
+**MODE** matches the working style to what the user says: `budget`, `balanced` or `max`. It needs a quote unless the user set it directly. Never guess how much money someone has. The script adds fixed working rules for each mode, which saves tokens and keeps them consistent. The user's own limits always win.
+
+**SETUP** suggests a stack for a new project, with a reason for each choice. It is labeled as the translator's choice in the clean prompt, and an existing project's stack wins. Choose concrete tools instead of roles such as "act as a 3D engine developer".
+
 ## 4. Translation rules
 
 **Later decisions replace earlier ones, narrowly.** "Skip enemies" followed by "actually put two in" changes enemies and nothing else. Every other limit stays active. See cases 12 and 13.
@@ -144,6 +152,9 @@ Write `check.mjs` in plain JavaScript with no dependencies, so that Node 18+ and
 - A number in the rant that no quoted text covers.
 - A limiting phrase such as "don't", "only", "no", "still", "leave" or "at a time" that no quoted text covers.
 - A quote that matches more than one place in the rant.
+- A request quoted only in MODE or UNCLEAR, because it would never reach the clean prompt.
+
+The script also lists longer parts of the rant that nothing uses, marked `LEFT OUT`. In Claude Code it compares the rant with what the user typed, by reading the local session file, so the model cannot quietly change the source.
 
 When there are no errors, the script renders the clean prompt from the receipt. The model does not write the clean prompt separately, so the two cannot drift apart. The clean prompt still lists unanswered questions.
 
@@ -202,7 +213,8 @@ README.md  LICENSE (MIT)  CREDITS.md
 .claude-plugin/plugin.json
 skills/xqcite/SKILL.md               under 150 lines
 skills/xqcite/references/slang.md
-skills/xqcite/references/keywords.md  first version written
+skills/xqcite/references/keywords.md
+skills/xqcite/references/stacks.md
 skills/xqcite/references/cards/      game-feel.md  ui.md  testing.md
 skills/xqcite/scripts/check.mjs
 test/check.test.mjs
@@ -234,7 +246,7 @@ State that this is an unofficial fan project with no endorsement from xQc. Do no
 
 **Stage 1: Evidence.** Done on 23 December 2026. See `docs/evidence.md`.
 
-**Stage 2: Working core.** Build the skill, the checker and its tests. Review the keyword list against development cases only. Run T1 to T6 and show the user two real receipts.
+**Stage 2: Working core.** Done on 23 December 2026. See `evals/results/README.md`.
 
 **Stage 3: Evaluation.** Tell the user how many model runs you plan and the likely usage or cost, and wait for a yes. Run the mini-game test first, because it is the quickest way to learn whether this helps. Then run the comparison, apply the decision rule and give your recommendation. **Stop here for the user's decision.**
 

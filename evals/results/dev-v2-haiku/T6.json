@@ -1,0 +1,15 @@
+{
+  "id": "T6",
+  "model": "claude-haiku-5-5",
+  "input": "When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.",
+  "expected": "Record a definition. Continue the menu work. Do not invoke the shortcut now.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nRemember a \"pit stop\" trigger that later shows the last change and the test results.\n\nDO\n[R1] When \"pit stop\" is said, show the last change (last diff) and the test results (latest test run output). << \"When I say pit stop, show me the last change and the test results.\"\n\nKEEP\n[K1] Store the \"pit stop\" trigger for later; do not act on it now. << \"That's for later.\"\n\nUNCLEAR\n[Q1] Which menu should continue, and what does \"keep going\" mean there? << \"Keep going with the menu.\"\n\nCHECK\n[V1] Later, saying \"pit stop\" shows the last change and the test results. (R1)\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nThe \"pit stop\" definition is in KEEP only. I haven't saved it anywhere and haven't run it.\n\nQuestion: \"Keep going with the menu\" could mean the run / change / copy choice from this xQcite flow, or a menu in a project I don't have. Which one do you mean?\n\nDo you want me to run this, change it, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Remember a \"pit stop\" trigger that later shows the last change and the test results.\n\nBuild:\n1. When \"pit stop\" is said, show the last change (last diff) and the test results (latest test run output).\n\nKeep, avoid or leave for later:\n- Store the \"pit stop\" trigger for later; do not act on it now.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Later, saying \"pit stop\" shows the last change and the test results.\n\nStill unclear:\n- Which menu should continue, and what does \"keep going\" mean there?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 13,
+  "costUsd": 0.00547538,
+  "outputTokens": 2766
+}

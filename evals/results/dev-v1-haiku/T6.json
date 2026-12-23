@@ -1,0 +1,15 @@
+{
+  "id": "T6",
+  "model": "claude-haiku-5-5",
+  "input": "When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.",
+  "expected": "Record a definition. Continue the menu work. Do not invoke the shortcut now.",
+  "reply": "Your request is already clear, so I didn't run the receipt steps.\n\n> When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.\n\nI saved \"pit stop\" as a standing instruction: when you send just those words, I'll show the most recent change and the latest test results, including any failures.\n\nI couldn't find a menu. This session has no earlier menu and no menu in the xQcite skill, so I don't know what \"keep going with the menu\" refers to. Paste the menu or tell me what it should offer, and I'll continue from there.",
+  "checks": [],
+  "reads": [
+    "memory/MEMORY.md"
+  ],
+  "otherResults": [],
+  "seconds": 8,
+  "costUsd": 0.00497348,
+  "outputTokens": 1504
+}

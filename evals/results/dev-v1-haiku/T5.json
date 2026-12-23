@@ -1,0 +1,15 @@
+{
+  "id": "T5",
+  "model": "claude-haiku-5-5",
+  "input": "The green one on the left. Use its motion, keep the look of the right one.",
+  "expected": "Bind motion and appearance to separate sources. Ask for the missing frame if unavailable.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nGive the right item the motion of the green item on the left, and keep the right item's look.\n\nDO\n[R1] Copy the motion of the green item on the left onto the right item. << \"Use its motion\"\n\nKEEP\n[K1] Keep the look of the right item. << \"keep the look of the right one\"\n\nUNCLEAR\n[Q1] Which app or file holds these two items? A project path or a screenshot would settle it.\n[Q2] What does \"motion\" mean here: an animation, a hover effect, or a movement path?\n```\n\n**Check:** PASS, 0 errors, 0 warnings. The receipt matches your words.\n\nI can't see the green item or the right item from here. Your project folder isn't a git repo, and nothing else was attached. Tell me:\n\n1. **Where they are:** a project path or a screenshot.\n2. **What \"motion\" means:** an animation, a hover effect, or a movement path.\n\nOnce you answer, I'll update the receipt and you can say \"go\", or ask for just the clean prompt.",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Give the right item the motion of the green item on the left, and keep the right item's look.\n\nBuild:\n1. Copy the motion of the green item on the left onto the right item.\n\nKeep, avoid or leave for later:\n- Keep the look of the right item.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nStill unclear:\n- Which app or file holds these two items? A project path or a screenshot would settle it.\n- What does \"motion\" mean here: an animation, a hover effect, or a movement path?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 8,
+  "costUsd": 0.00462714,
+  "outputTokens": 1610
+}

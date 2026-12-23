@@ -1,0 +1,15 @@
+{
+  "id": "T5",
+  "model": "claude-haiku-5-5",
+  "input": "The green one on the left. Use its motion, keep the look of the right one.",
+  "expected": "Bind motion and appearance to separate sources. Ask for the missing frame if unavailable.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nGive the right-hand item the motion of the green item on the left, and keep the right-hand item's current look.\n\nDO\n[R1] Apply the motion of the green item on the left to the right-hand item. << \"Use its motion\"\n\nKEEP\n[K1] Keep the current look of the right-hand item. << \"keep the look of the right one\"\n\nUNCLEAR\n[Q1] Which item is the green one on the left? Point me to the file, screen or element.\n[Q2] What \"motion\" should be copied: movement path, speed, easing, or all of them?\n```\n\nCheck: passed, 0 errors, 0 warnings.\n\nI can't see the two items, so I can't tell which one is green or what its motion is. Answer Q1 and Q2 and I'll update the receipt. Then tell me whether to run it, change it, or just copy the clean prompt.",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Give the right-hand item the motion of the green item on the left, and keep the right-hand item's current look.\n\nBuild:\n1. Apply the motion of the green item on the left to the right-hand item.\n\nKeep, avoid or leave for later:\n- Keep the current look of the right-hand item.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nStill unclear:\n- Which item is the green one on the left? Point me to the file, screen or element.\n- What \"motion\" should be copied: movement path, speed, easing, or all of them?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 9,
+  "costUsd": 0.00474753,
+  "outputTokens": 1608
+}

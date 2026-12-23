@@ -1,0 +1,15 @@
+{
+  "id": "T4",
+  "model": "claude-haiku-5-5",
+  "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.",
+  "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nMake the boat feel heavier when turning, without changing its top speed.\n\nDO\n[R1] Make the boat feel heavier in turns (perceived weight). << \"Make the boat feel heavier when I turn\"\n\nKEEP\n[K1] Keep the top speed as it is. << \"I like the top speed\"\n\nCHECK\n[V1] Drive at top speed, then turn: the turn should feel heavier, and top speed should feel the same. (R1, K1)\n\nUNCLEAR\n[Q1] Where is the boat project? This folder is empty, so the code cannot be checked yet.\n[Q2] Should the camera change too? Default if no answer: only the boat's turning changes, camera untouched.\n\nIDEAS\nTest the camera first, since you suspect it, before changing the boat.\n```\n\nCheck result: PASS, 0 errors, 1 warning. The warning is that your guess about the camera is not covered by a requirement. I left it as question Q2 rather than a requirement, because you were unsure.\n\n**New words:** \"perceived weight\" means the boat should feel heavier to the player, not just have a bigger number somewhere in the code.\n\nTwo things I need from you:\n1. Where is the boat project? This folder is empty, so I can't see the code yet.\n2. Should the camera change too? If you don't answer, I'll change only the boat's turning and leave the camera alone.\n\nDo you want me to run this, change it, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Not covered, possible limit or change: \"...it's the camera, I don't know...\"\n\n=== CLEAN PROMPT ===\nGoal: Make the boat feel heavier when turning, without changing its top speed.\n\nBuild:\n1. Make the boat feel heavier in turns (perceived weight).\n\nKeep, avoid or leave for later:\n- Keep the top speed as it is.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Drive at top speed, then turn: the turn should feel heavier, and top speed should feel the same.\n\nStill unclear:\n- Where is the boat project? This folder is empty, so the code cannot be checked yet.\n- Should the camera change too? Default if no answer: only the boat's turning changes, camera untouched."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 14,
+  "costUsd": 0.005534000000000001,
+  "outputTokens": 2847
+}

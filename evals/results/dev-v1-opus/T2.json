@@ -1,0 +1,18 @@
+{
+  "id": "T2",
+  "model": "claude-opus-5-6",
+  "input": "Get everyone on this. I need three lighting options. My laptop is dying, so only run one render at a time.",
+  "expected": "Three options. One active render. Parallel planning is compatible.",
+  "reply": "```text\nMODE: max << \"Get everyone on this\"\n\nGOAL\nThree lighting options to compare, made without overloading the laptop.\n\nDO\n[R1] Create three lighting setups (different light placement, color or brightness) for the same scene. << \"I need three lighting options\"\n\nRUN\n[L1] Use subagents for the independent parts. << \"Get everyone on this\"\n[L2] Run only one render at a time across all subagents; queue the rest (a serial render queue). << \"My laptop is dying, so only run one render at a time\"\n\nCHECK\n[V1] Open the three results side by side: same scene, three visibly different lighting setups. (R1)\n[V2] Watch the work while it renders: a new render starts only after the previous one has finished. (L2)\n\nUNCLEAR\n[Q1] What should be lit, and in which tool? This folder is empty, so please share the scene file or its path, or describe the scene to create.\n```\n\nCheck passed: 0 errors, 0 warnings.\n\n**New words**\n- **Subagents:** helper agents that each take a separate part of the work.\n- **Serial render queue:** renders wait in line, and each starts only when the last one finishes.\n\n**Q1:** What should be lit, and in which tool? Send me the scene file or its path, or describe the scene you want created.\n\nOnce you've answered that, should I run it, change something, or just give you the clean prompt to copy?",
+  "checks": [
+    "Exit code 1\nFAIL  1 errors, 0 warnings\nRant: matches what the user typed\nERROR  L2 says 1, but its quote does not.",
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Three lighting options to compare, made without overloading the laptop.\n\nBuild:\n1. Create three lighting setups (different light placement, color or brightness) for the same scene.\n\nHow to work:\n- Use subagents for the independent parts.\n- Run only one render at a time across all subagents; queue the rest (a serial render queue).\n- Put thoroughness ahead of token savings.\n- Give independent parts to subagents, and never let two edit the same file. Unless a line above sets a limit, run at most 4 at once.\n- Before finishing, have a fresh reviewer compare the result with every requirement.\n- More effort does not mean more features. Ask before spending money or publishing.\n- If two of these lines conflict, follow the earlier one.\n\nCheck before you finish:\n- Open the three results side by side: same scene, three visibly different lighting setups.\n- Watch the work while it renders: a new render starts only after the previous one has finished.\n\nStill unclear:\n- What should be lit, and in which tool? This folder is empty, so please share the scene file or its path, or describe the scene to create."
+  ],
+  "reads": [],
+  "otherResults": [
+    "c:\\Users\\user\\.vscode\\xQcite\\skills\\xqcite\\references\\slang.md:7:| swarm it | Use subagents for independent parts | Defined by xQc on 10 and 11 December 2026 | It describes enemies or animals |\nc:\\Us"
+  ],
+  "seconds": 18,
+  "costUsd": 0.198333,
+  "outputTokens": 1920
+}

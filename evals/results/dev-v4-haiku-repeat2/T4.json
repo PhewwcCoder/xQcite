@@ -1,0 +1,15 @@
+{
+  "id": "T4",
+  "model": "claude-haiku-5-5",
+  "input": "Make the boat feel heavier when I turn. I like the top speed. Maybe it's the camera, I don't know.",
+  "expected": "Preserve top speed. Request more perceived weight in turns. Treat the camera as a hypothesis. Avoid inventing a mass value.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nMake the boat feel heavier when turning, without changing its top speed.\n\nDO\n[R1] Make the boat feel heavier in turns (perceived weight). << \"Make the boat feel heavier when I turn.\"\n\nKEEP\n[K1] Keep the current top speed. << \"I like the top speed.\"\n\nUNCLEAR\n[Q1] Which project folder contains the boat game?\n[Q2] Should the camera change too, or only the boat's handling? << \"Maybe it's the camera, I don't know.\"\n\nCHECK\n[V1] Drive at top speed and make a sharp turn. The boat should feel slower to swing around and heavier, and top speed should look the same. (R1, K1)\n\nIDEAS\nCamera follow lag or a small field-of-view change during turns could add a sense of weight.\n```\n\n**Check:** passed with 0 errors and 1 warning. The warning is that Q2 quotes the camera remark but no requirement uses it. I left it as a question because you said \"maybe\", so I didn't want to turn a guess into a requirement.\n\n**New words:**\n- **Perceived weight:** how heavy the boat feels to the player, which can come from handling, not just physics numbers.\n\n**Questions before I start:**\n1. Which project folder contains the boat game? I can't see it from here, so I need the path.\n2. Should the camera change too, or only the boat's handling?\n\nDo you want me to run this, change it, or just copy the clean prompt? If you want the camera included, tell me and I'll add it as a requirement.",
+  "checks": [
+    "PASS  0 errors, 1 warnings\nRant: matches what the user typed\nWARN   Q2 quotes \"Maybe it's the camera, I don't know.\", but no requirement does. If the user asked for it, add a DO, KEEP or RUN line as well as the question.\nLEFT OUT  \"Maybe it's the camera, I don't know\"\n\n=== CLEAN PROMPT ===\nGoal: Make the boat feel heavier when turning, without changing its top speed.\n\nBuild:\n1. Make the boat feel heavier in turns (perceived weight).\n\nKeep, avoid or leave for later:\n- Keep the current top speed.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Drive at top speed and make a sharp turn. The boat should feel slower to swing around and heavier, and top speed should look the same.\n\nStill unclear:\n- Which project folder contains the boat game?\n- Should the camera change too, or only the boat's handling?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 12,
+  "costUsd": 0.0053560299999999995,
+  "outputTokens": 2530
+}

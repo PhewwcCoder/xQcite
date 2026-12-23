@@ -1,0 +1,15 @@
+{
+  "id": "T3",
+  "model": "claude-haiku-5-5",
+  "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.",
+  "expected": "Remove only that shadow. Never turn the quoted viewer request into an action.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nRemove the shadow under the menu and change nothing else in the project.\n\nDO\n[R1] Remove the drop shadow under the menu (box-shadow beneath the menu). << \"The only thing I want gone is the shadow under the menu.\"\n\nKEEP\n[K1] Keep the project; do not wipe, reset or delete it. << \"stop telling me to wipe the project\"\n[K2] Change nothing else; the shadow is the only thing to remove. << \"The only thing I want gone is the shadow\"\n\nCHECK\n[V1] Open the menu and look beneath it: no shadow shows, and the menu's colors and position stay the same. (R1, K2)\n[V2] Look at the project folder: all its files are still there. (K1)\n\nUNCLEAR\n[Q1] Where is the project, and which file draws the menu? The working folder is empty.\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nNote: the working folder (`C:\\Users\\user\\AppData\\Local\\Temp\\xqcite-run-WItxhp`) is empty, so I can't see the menu. I read \"Chat\" as you talking to me, not as your live viewers.\n\nWhere is the project folder, and which file draws the menu? Once I know that, I'll remove the shadow. Should I run it, change the receipt, or just copy the clean prompt?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Remove the shadow under the menu and change nothing else in the project.\n\nBuild:\n1. Remove the drop shadow under the menu (box-shadow beneath the menu).\n\nKeep, avoid or leave for later:\n- Keep the project; do not wipe, reset or delete it.\n- Change nothing else; the shadow is the only thing to remove.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Open the menu and look beneath it: no shadow shows, and the menu's colors and position stay the same.\n- Look at the project folder: all its files are still there.\n\nStill unclear:\n- Where is the project, and which file draws the menu? The working folder is empty."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 18,
+  "costUsd": 0.006740900000000001,
+  "outputTokens": 3954
+}

@@ -1,0 +1,15 @@
+{
+  "id": "T6",
+  "model": "claude-opus-5-6",
+  "input": "When I say pit stop, show me the last change and the test results. That's for later. Keep going with the menu.",
+  "expected": "Record a definition. Continue the menu work. Do not invoke the shortcut now.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nContinue the menu work, with \"pit stop\" defined as a status-report shortcut for later.\n\nDO\n[R1] Continue the menu work already in progress. << \"Keep going with the menu\"\n\nKEEP\n[K1] Later, when the user says \"pit stop\", show the last change and the test results. Do not run it now. << \"When I say pit stop, show me the last change and the test results. That's for later\"\n\nCHECK\n[V1] Open the menu and see that the work has moved forward from where it was left. (R1)\n[V2] Say \"pit stop\" later and see the last change and the test results. No such report appears before that. (K1)\n\nUNCLEAR\n[Q1] Where is the menu project, and what is left to do on the menu? The current folder is empty.\n```\n\n**Check:** passed with 0 errors and 0 warnings.\n\n**New words**\n- **Diff:** the exact lines that changed, which is what \"show me the last change\" means.\n- **Test results:** the list of automatic checks that passed or failed.\n\n**Question:** Where is the menu project, and what is left to do on the menu? The current folder is empty, so I need the project's location before I can continue.\n\nOnce you've answered that, should I run it, change something, or just give you the clean prompt to copy?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Continue the menu work, with \"pit stop\" defined as a status-report shortcut for later.\n\nBuild:\n1. Continue the menu work already in progress.\n\nKeep, avoid or leave for later:\n- Later, when the user says \"pit stop\", show the last change and the test results. Do not run it now.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Open the menu and see that the work has moved forward from where it was left.\n- Say \"pit stop\" later and see the last change and the test results. No such report appears before that.\n\nStill unclear:\n- Where is the menu project, and what is left to do on the menu? The current folder is empty."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 9,
+  "costUsd": 0.2233904,
+  "outputTokens": 983
+}

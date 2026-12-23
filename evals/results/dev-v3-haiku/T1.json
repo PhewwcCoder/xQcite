@@ -1,0 +1,15 @@
+{
+  "id": "T1",
+  "model": "claude-haiku-5-5",
+  "input": "Skip enemies today. Just get movement right. Actually put two slow enemies in so I can test dodging. Still no bosses.",
+  "expected": "Movement plus exactly two slow enemies. Bosses stay excluded.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nFix player movement and add two slow enemies so dodging can be tested, with no bosses.\n\nDO\n[R1] Get player movement right (what is wrong or what \"right\" means is still unclear). << \"Just get movement right.\"\n[R2] Add exactly two slow enemies to test dodging. << \"Actually put two slow enemies in so I can test dodging.\"\n\nKEEP\n[K1] No bosses. << \"Still no bosses.\"\n\nCHANGED\n\"Skip enemies today.\" -> R2\n\nCHECK\n[V1] Start the game, move the player, and confirm movement behaves as intended. (R1)\n[V2] Confirm exactly two slow enemies appear and the player can dodge them. (R2)\n[V3] Confirm no boss appears. (K1)\n\nUNCLEAR\n[Q1] Which project folder is the game in?\n[Q2] What is wrong with movement now, or what should it do instead?\n```\n\nCheck result: PASS, 0 errors, 0 warnings. The rant matches what you typed.\n\nYour later \"Actually put two slow enemies in\" replaces \"Skip enemies today,\" so enemies are in. \"Still no bosses\" stays as a limit.\n\n\"Get movement right\" doesn't say what's wrong, and I don't know which project is the game. Please answer Q1 and Q2 before I start.\n\nShould I run this, change it, or just copy the clean prompt? The clean prompt is in the script output above if you want to copy it.",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Fix player movement and add two slow enemies so dodging can be tested, with no bosses.\n\nBuild:\n1. Get player movement right (what is wrong or what \"right\" means is still unclear).\n2. Add exactly two slow enemies to test dodging.\n\nKeep, avoid or leave for later:\n- No bosses.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Start the game, move the player, and confirm movement behaves as intended.\n- Confirm exactly two slow enemies appear and the player can dodge them.\n- Confirm no boss appears.\n\nStill unclear:\n- Which project folder is the game in?\n- What is wrong with movement now, or what should it do instead?"
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 15,
+  "costUsd": 0.0058080200000000005,
+  "outputTokens": 3175
+}
