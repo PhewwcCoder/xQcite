@@ -34,4 +34,4 @@ Keep the complaint as the requirement. Put likely causes in IDEAS, in the order 
 - Offer settings to reduce shake and flashing.
 - Put uncertain values in a small tuning panel.
 
-**If already installed**, the prompt can mention `game-feel`, `camera-systems` or `physics-tuning` from GameDev Agent Skills.
+**Skills that fit** are in `references/skills.md`.

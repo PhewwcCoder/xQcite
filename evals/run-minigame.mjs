@@ -1,7 +1,7 @@
 // Builds the same mini game from the raw rant, a one-line cleanup and xQcite.
 // This uses your plan or API credit. Game numbers are shuffled; key.json says which group made each game.
 //
-// node evals/run-minigame.mjs --model claude-haiku-5-5 --out minigame-haiku [--case minigame] [--runs 3] [--claude path/to/claude]
+// node evals/run-minigame.mjs --model claude-haiku-5-5 --out minigame-haiku [--case minigame] [--runs 3] [--skills folder-with-a-plugin] [--claude path/to/claude]
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
@@ -16,6 +16,9 @@ const arg = (name, fallback) => {
 const model = arg("--model", "claude-haiku-5-5");
 const bin = arg("--claude", "claude");
 const runs = Number(arg("--runs", "3"));
+// With --skills, every builder can load the same skills. Only the prompt differs.
+const skills = arg("--skills", "");
+const withSkills = skills ? ["--plugin-dir", skills] : [];
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = fileURLToPath(new URL(`./results/${arg("--out", `minigame-${model}`)}/`, import.meta.url));
 if (existsSync(join(outDir, "key.json"))) throw new Error("Results already exist. Choose another --out name.");
@@ -48,7 +51,7 @@ function claude(cwd, prompt, args) {
     const p = spawn(bin, [...common, ...args], { cwd, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
-    const timer = setTimeout(() => p.kill(), 600000);
+    const timer = setTimeout(() => p.kill(), 1500000);
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
     p.on("error", (e) => (err += e.message));
@@ -63,10 +66,16 @@ function claude(cwd, prompt, args) {
         .flatMap((e) => e.message.content)
         .filter((b) => b.type === "tool_result")
         .map((b) => asText(b.content));
+      const skillsUsed = events
+        .filter((e) => e.type === "assistant" && Array.isArray(e.message?.content))
+        .flatMap((e) => e.message.content)
+        .filter((b) => b.type === "tool_use" && b.name === "Skill")
+        .map((b) => b.input?.skill);
       done({
         reply: r.result ?? null,
         error: r.result ? undefined : err.slice(0, 500) || r.subtype || "no result",
         toolText,
+        skillsUsed,
         seconds: Math.round((r.duration_ms ?? 0) / 1000),
         costUsd: r.total_cost_usd ?? 0,
         outputTokens: r.usage?.output_tokens ?? 0,
@@ -85,7 +94,7 @@ async function translate(arm) {
     return { ...t, prompt: t.reply };
   }
   const { toolText, ...t } = await claude(
-    folder(), `/xqcite:xqcite ${spec.rant}`, ["--plugin-dir", root, "--allowedTools", "Read,Glob,Grep,Skill"],
+    folder(), `/xqcite:xqcite ${spec.rant}`, ["--plugin-dir", root, ...withSkills, "--allowedTools", "Read,Glob,Grep,Skill"],
   );
   const parts = toolText.filter((x) => /PASS\s+0 errors/.test(x)).at(-1)?.split("=== CLEAN PROMPT ===") ?? [];
   return { ...t, check: parts[0]?.trim(), prompt: parts[1]?.trim() ?? null };
@@ -97,7 +106,10 @@ async function build(job) {
   if (stopReason) return { ...job, translation, error: `not built: ${stopReason}` };
   const cwd = folder();
   const { toolText, ...result } = await claude(cwd, `${translation.prompt}\n\n${spec.suffix}`, [
-    "--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits", "--disable-slash-commands",
+    "--permission-mode", "acceptEdits",
+    ...(skills
+      ? [...withSkills, "--tools", "Read,Write,Edit,Glob,Grep,Skill", "--allowedTools", "Skill", `Read(//${skills.replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase()).replaceAll("\\", "/")}/**)`]
+      : ["--tools", "Read,Write,Edit,Glob,Grep", "--disable-slash-commands"]),
   ]);
   const file = join(cwd, "index.html");
   const built = existsSync(file);

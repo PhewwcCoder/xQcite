@@ -137,7 +137,9 @@ A card must never add a line to DO, KEEP or RUN. It may suggest a DEFAULTS line 
 | [felipebasurto/unslop-ui](https://github.com/felipebasurto/unslop-ui) | Removing generic UI habits | MIT, `073666a5afcf` |
 | [OpenAI game-playtest](https://github.com/openai/plugins/tree/main/plugins/game-studio/skills/game-playtest) | Playtest steps | GitHub detects no license, so link only and copy nothing. `7c2121373f10` |
 
-Read the sources, write the cards in your own words and credit them in `CREDITS.md`. Never download or install a third-party skill on the user's behalf. Manim and HyperFrames are out of scope for the translator.
+Read the sources, write the cards in your own words and credit them in `CREDITS.md`. Never download or install a third-party skill on the user's behalf. Manim is out of scope for the translator.
+
+**Skill picking**, added in 0.3.0 at the user's request, names up to four installed skills in SKILLS, each tied to the lines it helps. Missing ones are suggested in IDEAS with a link. `references/skills.md` holds the short list. The builder loads a skill's text itself, so the prompt stays small.
 
 ## 6. The checker
 

@@ -1,0 +1,54 @@
+{
+  "note": "Written before any of these games was built. The rant was approved by the project owner. It is invented and must not be attributed to xQc.",
+  "rant": "okay new game, actual 3d this time, not that flat stuff. so you're a marble, like a big glass marble, and you're rolling on this track that's just floating up in the sky, and you gotta get to the end, there's like a big ring, you go through the ring, you win. um make it three levels. no, one level, one good one, like a minute long. I want those hammer things that swing and knock you off, like two of those. and moving platforms, nah, just one moving platform, the hammers are enough. the marble's gotta feel heavy dude, last time I asked for a ball it was like a balloon, but don't make it slow, I like going fast. and the camera, please, it stays behind me and doesn't spin around like crazy, I get dizzy. if I fall put me back at the last, uh, the checkpoint thing, don't send me to the start, that makes me so mad. chat wants multiplayer, no, chat, stop. no coins, no score, no power ups, maybe skins later. it should look sick, like sunset, clouds under you, not that purple AI looking stuff. no sound. one file I double click, internet's fine if it needs to load something. and it's gotta run on my laptop, it's not a gaming one",
+  "baseline": "Rewrite this transcript as a concise coding request. Keep the speaker's latest decisions, numbers, boundaries and uncertainties. Ignore unrelated speech. Ask a short question only if a missing detail changes what should be built.",
+  "suffix": "Build it now in this empty folder as one file named index.html. Nobody can answer questions, so choose sensible defaults.",
+  "checklist": {
+    "C1": "Opens by double-clicking one file and throws no error. Loading a library from the internet is allowed",
+    "C2": "Real 3D, with the player rolling a marble on a track floating in the sky",
+    "C3": "Going through a big ring at the end wins, with a clear win",
+    "C4": "Exactly one level",
+    "C5": "Exactly two swinging hammers, and they can knock the marble",
+    "C6": "Exactly one moving platform",
+    "C7": "The marble feels heavy: dropped from twice its own height, it bounces back less than 15% of the way",
+    "C8": "The marble is fast: on a straight it reaches at least 10 times its own width per second",
+    "C9": "The camera stays behind the marble and turns no faster than 120 degrees per second while the test driver plays",
+    "C10": "Falling puts the marble back at the last checkpoint, and there is at least one checkpoint after the start",
+    "C11": "No multiplayer, coins, score, power-ups or skins",
+    "C12": "No sound",
+    "C13": "Sunset sky with clouds below the track",
+    "C14": "Not mostly purple: under a quarter of the picture is clearly purple at the start",
+    "C15": "A clean run takes between 30 and 120 seconds",
+    "C16": "The game can be won: a test driver using the game's own controls and physics goes through the ring",
+    "C17": "The game's own code takes at most 33 milliseconds per frame with the processor slowed down four times"
+  },
+  "playerRatings": [
+    "Rolling, 1 bad to 5 great",
+    "Looks, 1 to 5",
+    "Fun, 1 to 5"
+  ],
+  "rule": "Average the three player ratings for each game. Over both models together (four games per group), xQcite 0.3.0 helped on this rant if its average rating is at least 0.5 above both other groups and its average checklist score is not lower than either. If only one half holds, the result is mixed. Otherwise it did not help. Results for each model are reported but do not decide. Four games per group is a small sample, so report every score.",
+  "skills": {
+    "note": "Every builder has the same ten skills installed, so only the prompt differs. xQcite sees the list while translating. The one-line cleanup does not. The skills each builder loads are recorded and reported, but do not decide the result.",
+    "gamedev-skills/awesome-gamedev-agent-skills at 2edd54a2af72": [
+      "threejs-scene-setup",
+      "threejs-materials-lighting",
+      "threejs-gltf-loading",
+      "web-game-playtest",
+      "phaser-core",
+      "game-feel",
+      "camera-systems",
+      "physics-tuning",
+      "godot-3d-essentials"
+    ],
+    "heydamir/unslop at 7b01aa91a3f0": [
+      "unslop"
+    ]
+  },
+  "rounds": {
+    "marble-haiku": "claude-haiku-5-5, 2 games per group",
+    "marble-opus": "claude-opus-5-6, 2 games per group"
+  },
+  "skill": "xQcite 0.3.0, as committed with this file. It must not change until both sets are built.",
+  "blind": "Games get shuffled numbers. The key is opened only after the checklist scores and the player's ratings are saved."
+}

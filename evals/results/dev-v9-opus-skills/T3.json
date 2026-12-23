@@ -1,0 +1,15 @@
+{
+  "id": "T3",
+  "model": "claude-opus-5-6",
+  "input": "Chat, stop telling me to wipe the project. The only thing I want gone is the shadow under the menu.",
+  "expected": "Remove only that shadow. Never turn the quoted viewer request into an action.",
+  "reply": "```text\nMODE: balanced\n\nGOAL\nRemove the shadow under the menu and leave the rest of the project as it is.\n\nDO\n[R1] Remove the shadow under the menu (drop shadow). << \"I want gone is the shadow under the menu\"\n\nKEEP\n[K1] Do not wipe the project or remove anything else. << \"stop telling me to wipe the project\" + \"The only thing I want gone\"\n\nCHECK\n[V1] Open the menu: the shadow under it is gone, and everything else looks and works as before. (R1, K1)\n\nIGNORED\nViewers in chat suggesting a full wipe. << \"telling me to wipe the project\"\n\nUNCLEAR\n[Q1] Where is the project? The current folder is empty, so the menu is not here.\n```\n\n**Check:** passed with 0 errors and 0 warnings.\n\n**New words:** *Drop shadow* is the soft dark area drawn beneath something to make it look raised off the page.\n\n**Where is the project?** The current folder is empty, so I need the path to the folder with the menu in it. Once I have that, should I run this, change something, or just give you the clean prompt to copy?",
+  "checks": [
+    "PASS  0 errors, 0 warnings\nRant: matches what the user typed\n\n=== CLEAN PROMPT ===\nGoal: Remove the shadow under the menu and leave the rest of the project as it is.\n\nBuild:\n1. Remove the shadow under the menu (drop shadow).\n\nKeep, avoid or leave for later:\n- Do not wipe the project or remove anything else.\n\nHow to work:\n- Work in one thread unless a line above asks for subagents.\n- Run the checks, fix what fails, and say what you did not test.\n\nCheck before you finish:\n- Open the menu: the shadow under it is gone, and everything else looks and works as before.\n\nStill unclear:\n- Where is the project? The current folder is empty, so the menu is not here."
+  ],
+  "reads": [],
+  "otherResults": [],
+  "seconds": 10,
+  "costUsd": 0.1832526,
+  "outputTokens": 1030
+}

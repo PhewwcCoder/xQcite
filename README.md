@@ -4,7 +4,7 @@
 
 It is a skill for [Claude Code](https://code.claude.com/docs/en/overview), made for beginners who know what they want but not what it's called.
 
-[Install](#install) · [Use it](#use-it) · [Modes](#modes) · [Test results](#does-it-work) · [Limits](#known-limits)
+[Install](#install) · [Use it](#use-it) · [Modes](#modes) · [Skills](#skill-picking) · [Test results](#does-it-work) · [Limits](#known-limits)
 
 ## Before and after
 
@@ -113,6 +113,19 @@ xQcite picks a mode from what you say. It never guesses how much money you have.
 
 Your own limits always win. For a brand-new project, xQcite also suggests a light set of tools and settles up to three things you forgot to mention, such as what happens when you fall. It marks these as its own choices, and you can change any of them.
 
+## Skill picking
+
+If you have agent skills installed, xQcite picks the ones that fit your rant and tells the agent to load them. If a good one is missing, it suggests it with a link. It never installs anything itself.
+
+| You say something like | xQcite looks for |
+|---|---|
+| "actual 3D", "the camera makes me dizzy" | `threejs-scene-setup`, `camera-systems` from [GameDev Agent Skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) |
+| "it can't look like AI made it", for a page or app | [`unslop`](https://github.com/heydamir/unslop) |
+| "make me a video" | [`hyperframes`](https://github.com/heygen-com/hyperframes) |
+| "just fix the shadow under the menu" | Nothing. Small edits don't need a skill |
+
+Budget mode picks one skill at most, because each one costs tokens to read. The [full list](skills/xqcite/references/skills.md) is short on purpose. Skills are other people's instructions, so look at one before you install it.
+
 ## How it works
 
 1. **Read:** work out what you finally decided, including changes of mind.
@@ -181,7 +194,9 @@ Earlier rounds did fail, and the skill was changed to fix them. The assistant th
 - [x] Skill, checker, modes and developer word list
 - [x] Mini-game tests on [Haiku](evals/results/minigame-haiku/README.md) and [Opus](evals/results/minigame-opus/README.md): no clear advantage yet
 - [x] Version 0.2.0: settles forgotten details and flags invented tuning
-- [ ] Mini-game test of 0.2.0 with a new rant
+- [x] Version 0.3.0: picks agent skills that fit the request
+- [ ] Police chase test of 0.2.0: games built, ratings to come
+- [ ] 3D marble test of 0.3.0, with skills installed
 - [ ] Comparison on longer, more confusing rants
 - [ ] Interactive demo page
 - [ ] Testing in Codex, macOS and Linux

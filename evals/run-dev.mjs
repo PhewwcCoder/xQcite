@@ -1,7 +1,7 @@
 // Runs the skill on development cases in fresh Claude Code sessions.
 // This uses your plan or API credit.
 //
-// node evals/run-dev.mjs --model claude-haiku-5-5 [--only T1,car] [--claude path/to/claude] [--out name]
+// node evals/run-dev.mjs --model claude-haiku-5-5 [--only T1,car] [--skills folder-with-a-plugin] [--claude path/to/claude] [--out name]
 import { readFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir, userInfo } from "node:os";
@@ -15,6 +15,7 @@ const arg = (name, fallback) => {
 const model = arg("--model", "claude-haiku-5-5");
 const only = arg("--only", "").split(",").filter(Boolean);
 const bin = arg("--claude", "claude");
+const skills = arg("--skills", "");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = new URL(`./results/${arg("--out", `dev-${model}`)}/`, import.meta.url);
 mkdirSync(outDir, { recursive: true });
@@ -35,7 +36,7 @@ function run(c) {
   return new Promise((done) => {
     const cwd = mkdtempSync(join(tmpdir(), "xqcite-run-"));
     const args = [
-      "-p", "--plugin-dir", root, "--model", model, "--setting-sources", "project",
+      "-p", "--plugin-dir", root, ...(skills ? ["--plugin-dir", skills] : []), "--model", model, "--setting-sources", "project",
       "--output-format", "stream-json", "--verbose", "--allowedTools", "Read,Glob,Grep,Skill",
     ];
     const p = spawn(bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });

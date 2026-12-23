@@ -14,6 +14,8 @@ These are **development runs**. The skill was changed after reading them, and th
 | v6 | 17 Haiku, 3 Opus | Falls were settled in every frog run. In two Haiku runs, a line was edited after the last check, so the receipt shown did not match the checked one. One N3 default added an Undo button | The receipt shown must be the last one checked. The feature rule names undo buttons |
 | v7 | 12 Haiku, on frog, N1, N3 and T1 | Every receipt shown matched the checked one, falls were settled in all three frog runs, and no default added a feature | Reading the v6 files showed that one T4 run had searched the computer outside its folder. The skill now looks only inside the current folder |
 | v8 | 6 Haiku, on T3, T4 and car | No run looked outside its folder, and all asked where the project was. One T4 run turned the camera guess into a task to check it | None |
+| v9 | 9 Haiku, 3 Opus | First runs of 0.3.0, which picks skills. With ten skills installed, the picks fitted the request and a small edit got none. With none installed, Haiku suggested nothing in three runs | The rule for suggesting a missing skill is more direct |
+| v10 | 9 Haiku | All seven runs without a fitting skill installed suggested the right one with its link. With skills installed, N4 got three that fit and T3 got none. One N4 run described the plane as "slow to change direction", which the user never said | None |
 
 **Cost at API list prices:** about $0.006 per translation on Haiku 5.5 and $0.19 on Opus 5.6, including the cost of starting a session. Rounds v1 to v4, including one early trial, came to about $2.60. Rounds v5 to v8 came to about $0.99. A paid plan counts usage differently.
 

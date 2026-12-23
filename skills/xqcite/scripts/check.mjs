@@ -9,8 +9,8 @@
 //       END
 //   or  node check.mjs --rant rant.txt --receipt receipt.txt
 
-const SECTIONS = ["MODE", "GOAL", "DO", "KEEP", "RUN", "SETUP", "DEFAULTS", "CHANGED", "CHECK", "IGNORED", "UNCLEAR", "IDEAS"];
-const PREFIX = { DO: "R", KEEP: "K", RUN: "L", SETUP: "S", DEFAULTS: "D", CHECK: "V", UNCLEAR: "Q" };
+const SECTIONS = ["MODE", "GOAL", "DO", "KEEP", "RUN", "SETUP", "SKILLS", "DEFAULTS", "CHANGED", "CHECK", "IGNORED", "UNCLEAR", "IDEAS"];
+const PREFIX = { DO: "R", KEEP: "K", RUN: "L", SETUP: "S", SKILLS: "T", DEFAULTS: "D", CHECK: "V", UNCLEAR: "Q" };
 export const DIVIDER = "=== RECEIPT ===";
 
 export const MODES = {
@@ -128,7 +128,7 @@ export function parseReceipt(text) {
       const m = main.match(/^\[([A-Z]\d+)\]\s*(.+)$/);
       if (!m || m[1][0] !== PREFIX[section]) r.problems.push(`${section} line needs an ID such as [${PREFIX[section]}1]: ${line}`);
       else {
-        const refs = section === "CHECK" ? m[2].match(/\(([^()]*)\)\s*$/)?.[1].match(/[A-Z]\d+/g) ?? [] : [];
+        const refs = ["CHECK", "SKILLS"].includes(section) ? m[2].match(/\(([^()]*)\)\s*$/)?.[1].match(/[A-Z]\d+/g) ?? [] : [];
         r.items.push({ id: m[1], section, text: m[2], quotes, refs });
       }
     }
@@ -184,6 +184,12 @@ export function check(rant, receiptText) {
       const said = new Set(numbers(tokens).map((x) => x.value));
       for (const x of counts(it.text)) if (!said.has(x.value)) errors.push(`${it.id} says ${x.value}, but the user never did. Leave exact values to the builder.`);
     }
+    if (it.section === "SKILLS") {
+      if (!/^`?[\w.-]+(?::[\w.-]+)?`?:\s+\S/.test(it.text)) errors.push(`${it.id} must start with the skill's exact name, then a colon and what it helps with.`);
+      if (it.quotes.length) errors.push(`${it.id} is the translator's choice, so it has no quote.`);
+      if (!it.refs.length) errors.push(`${it.id} must end with the lines it helps, such as (R1).`);
+      for (const id of it.refs) if (!r.items.some((t) => t.id === id && ["DO", "KEEP", "SETUP", "DEFAULTS"].includes(t.section))) errors.push(`${it.id} points to ${id}, which is not something to build.`);
+    }
     if (needsQuote) {
       const extra = [...new Set((it.text.match(TUNING) ?? []).map((m) => m.toLowerCase()))].filter((m) => !locate(m, tokens).length);
       if (extra.length) warnings.push(`${it.id} says how to do it: "${extra.join('", "')}". The user did not say that. Say what should be true in their words and move the method to IDEAS.`);
@@ -211,6 +217,9 @@ export function check(rant, receiptText) {
   if (r.items.filter((it) => it.section === "SETUP").length > 5) errors.push("SETUP has more than 5 lines.");
   if (r.items.filter((it) => it.section === "DEFAULTS").length > 3) errors.push("DEFAULTS has more than 3 lines. Keep the ones that change the result most.");
 
+  const skills = r.items.filter((it) => it.section === "SKILLS").length;
+  if (skills > 4) errors.push("SKILLS has more than 4 lines. Keep the ones that help most.");
+  else if (skills > 1 && r.mode?.name === "budget") errors.push("Budget mode allows one skill, because each one costs tokens to read.");
   if (r.items.filter((x) => x.section === "CHECK").length > 3) warnings.push("CHECK has more than 3 lines. Join or drop some.");
   for (const it of r.items.filter((x) => x.section === "CHECK")) {
     if (!it.refs.length) errors.push(`${it.id} must end with the lines it tests, such as (R1). Line: "${it.text}"`);
@@ -275,6 +284,7 @@ export function render(r) {
   add("Keep, avoid or leave for later:", of("KEEP").map((it) => `- ${it.text}`));
   add("How to work:", [...of("RUN").map((it) => `- ${it.text}`), ...MODES[r.mode?.name ?? "balanced"].map((t) => `- ${t}`), ...(of("RUN").length ? ["- If two of these lines conflict, follow the earlier one."] : [])]);
   add("Suggested setup. The translator chose this, not the user. If the project already has a stack, keep that instead:", of("SETUP").map((it) => `- ${it.text}`));
+  add("Skills to load before the work they cover. The translator picked these. They are advice: if one conflicts with a line above, follow the line above. If one is missing, carry on without it:", of("SKILLS").map((it) => `- ${it.text.replace(/\s*\([^()]*\)\s*$/, "")}`));
   add("Defaults for things the user did not mention. The translator chose these. If one conflicts with a line above, follow the line above:", of("DEFAULTS").map((it) => `- ${it.text}`));
   add("Check before you finish:", of("CHECK").map((it) => `- ${it.text.replace(/\s*\([^()]*\)\s*$/, "")}`));
   add("Still unclear:", of("UNCLEAR").map((it) => `- ${it.text}`));

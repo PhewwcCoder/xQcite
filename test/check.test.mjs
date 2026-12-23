@@ -120,6 +120,20 @@ test("defaults are labeled as the translator's choice", () => {
   fails(check(rant, base + "[D1] a\n[D2] b\n[D3] c\n[D4] d"), /DEFAULTS has more than 3/);
 });
 
+test("skills are tied to lines and labeled as the translator's choice", () => {
+  const rant = "make me a 3d marble game";
+  const base = 'GOAL\nA marble game.\nDO\n[R1] Make a 3D marble game. << "make me a 3d marble game"\nSKILLS\n';
+  const ok = check(rant, base + "[T1] gamedev:threejs-scene-setup: 3D scene and loop. (R1)");
+  assert.deepEqual([ok.errors, ok.warnings], [[], []]);
+  assert.match(render(ok.receipt), /translator picked these[\s\S]*- gamedev:threejs-scene-setup: 3D scene and loop\.(\n|$)/);
+  fails(check(rant, base + "[T1] threejs-scene-setup: 3D scene."), /T1 must end with/);
+  fails(check(rant, base + "[T1] threejs-scene-setup: 3D scene. (R9)"), /T1 points to R9/);
+  fails(check(rant, base + "[T1] Use a good 3D skill. (R1)"), /exact name/);
+  const two = "[T1] a-skill: x. (R1)\n[T2] b-skill: y. (R1)";
+  assert.equal(check(rant, base + two).ok, true);
+  fails(check(rant, "MODE: budget (set by user)\n" + base + two), /Budget mode allows one skill/);
+});
+
 test("invented tuning is reported", () => {
   const rant = "the jump is floaty, I want it snappy";
   const rec = (s) => `GOAL\nx\nDO\n[R1] ${s} << "the jump is floaty, I want it snappy"`;

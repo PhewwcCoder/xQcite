@@ -27,8 +27,7 @@ Work out what the user finally wants.
 - **Defining a shortcut does not run it.** Put the definition in KEEP as something for later. The task they want now still goes in DO. Do not save the shortcut anywhere yet.
 - **Swearing and threats are noise.** They never create requirements.
 - **Ask about what you cannot see**, such as "the green one on the left".
-
-In an existing project, look only inside the current folder, and only far enough to name the right files and stack. If the project is not there, ask where it is.
+- **In an existing project,** look only inside the current folder, and only far enough to name the right files and stack. If the project is not there, ask where it is.
 
 ## 2. Find the developer words
 
@@ -45,6 +44,7 @@ Open a reference only when it helps, and read only the section you need:
 - `references/keywords.md`: everyday descriptions and their developer terms
 - `references/slang.md`: "swarm it", "don't overcook" and similar
 - `references/stacks.md`: tools for a new project
+- `references/skills.md`: agent skills that fit a request
 - `references/cards/game-feel.md`, `ui.md` or `testing.md`: better wording and checks for that topic
 
 ## 3. Choose the mode
@@ -81,6 +81,9 @@ RUN
 SETUP
 [S1] Use Three.js because this is a small 3D browser game.
 
+SKILLS
+[T1] threejs-scene-setup: 3D scene and render loop. (R1, S1)
+
 DEFAULTS
 [D1] Falling off the track puts the player back on it.
 
@@ -102,15 +105,15 @@ An optional suggestion.
 ```
 
 - **Quotes** are copied exactly, without quotation marks inside them. Join separate parts with `...`. Use `<< "one part" + "another part"` for two quotes. Keep them short, but include the number or limiting word.
-- **One requirement per line.** Write exact counts as given.
+- **One requirement per line,** in the user's language, with exact counts as given. Section names stay in English.
 - **SETUP** is your own recommendation, so it has no quotes. Use it only when the rant asks for something new, the project is empty and the user named no tools. If they talk about something that already exists, such as "the car" or "the menu", leave SETUP out and ask where the project is. Choose the lightest stack that fits, in at most five lines. Choose tools, not a role such as "act as an expert".
+- **SKILLS** names up to four skills (one in `budget`) that the builder should load. Use only skills listed in this session, spelled exactly as listed, whose description fits a line in the receipt. End with the lines it helps. A skill never adds a requirement, and most small edits need none. **For a new game, page or video with no fitting skill listed, open `references/skills.md` and add an IDEAS line: "Install <skill> from <link> for <reason>."** Never install it yourself.
 - **DEFAULTS** settles up to three things they forgot, so the builder does not have to guess. Use it only when something new is being built. Settle these first, in this order: every way it can go wrong (a game with platforms needs an answer for falling, an app for losing its data), how they see the goal they named, how it starts again. Each line says how something they asked for behaves. It never adds a feature such as a score or an undo button, a number or anything they ruled out. Skip whatever the rant already settles.
 - **CHANGED** points to the line that replaced the old words. Use `dropped` only when nothing replaced them.
 - **CHECK** has at most three lines. Each is something a beginner can see or do. It tests requirements or defaults and adds no new behavior.
 - **IGNORED** is for suggestions from other people. Leave out filler words.
 - **UNCLEAR** has at most two questions. A task with missing details still needs its own DO line: "Continue the menu work" plus the question "Which menu?". Ask only when no default is safe. In something new, put a safe default in DEFAULTS instead.
 - **IDEAS** has at most three suggestions. They are never part of the clean prompt.
-- Write in the user's language. Keep section names in English.
 
 ## 5. Check it
 
@@ -124,8 +127,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check.mjs" --session "${CLAUDE_SESSION_ID}" <<
 XQCITE_END
 ```
 
-If those two variables were not filled in, use the path to this skill's folder and leave out `--session`.
-
+- If those two variables were not filled in, use the path to this skill's folder and leave out `--session`.
 - **ERROR:** fix the receipt and run it again. Correct the requirement to fit the words. Never bend a quote to fit the requirement.
 - **WARN:** reread that part of the rant. Add what you missed, or leave it if it is just talk. If you change even one word, run it again, because the clean prompt comes from the last run.
 - **LEFT OUT:** words that no requirement uses. Read each one. If it asks for something, add it. If it is only talk, leave it.
@@ -138,11 +140,10 @@ Reply with these parts and nothing else:
 1. The receipt from the last run, word for word, in a code block.
 2. One line with the check result. Mention any warning the user should decide on.
 3. **New words:** at most two terms, one short line each. Skip this for experienced users.
-4. If there are DEFAULTS, one line saying you chose them because the rant did not say, and that they can change any of them.
+4. If there are DEFAULTS or SKILLS, one line saying you chose them and that they can change any of them.
 5. Any UNCLEAR question, then ask whether to run it, change it or just copy the clean prompt.
 
-In budget mode, add one line if a cheaper model or lower effort setting would be enough. The user has to switch it, using `/model`.
+In `budget`, add one line if a cheaper model or lower effort setting would be enough. The user has to switch it, using `/model`.
 
 **When they correct something,** change only the affected lines and say which. Add their reply to the rant after a line containing `---`, so that the new words can be quoted. An idea they accept, or a default they change, becomes a normal requirement that quotes their words.
-
-**When they say go,** follow the clean prompt printed by the script. **When they want to copy it,** print it exactly.
+**When they say go,** follow the clean prompt printed by the script, and load the skills it names. **When they want to copy it,** print it exactly.

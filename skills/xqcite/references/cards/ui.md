@@ -34,4 +34,4 @@ If they only complain, record feedback. Do not turn it into permission to redesi
 - Match the components the project already uses.
 - Pick a visual direction that comes from the subject.
 
-**If already installed**, the prompt can mention `unslop` for a redesign or `unslop-ui` for a final cleanup.
+**Skills that fit** are in `references/skills.md`.

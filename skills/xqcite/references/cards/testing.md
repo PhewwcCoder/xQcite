@@ -24,4 +24,4 @@ Use when the user reports a bug, asks for proof, or the work is risky. This card
 - Save a git checkpoint before a risky change.
 - Add a debug control that jumps to a hard-to-reach state.
 
-**If already installed**, the prompt can mention `game-playtest` for browser games.
+**Skills that fit** are in `references/skills.md`.

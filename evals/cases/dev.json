@@ -55,6 +55,16 @@
       "id": "N3",
       "input": "yo I need like a little app thing for me and my roommates so we stop fighting about whose turn it is to take the trash out, there's four of us, just shows whose turn it is and you tap it when you're done. no accounts, nobody's gonna sign up for that. it can just run on the old tablet on the fridge",
       "expected": "A new one-page app. Four people, no accounts. Defaults, if any, settle behavior such as keeping the turn after a refresh, and add no features."
+    },
+    {
+      "id": "N4",
+      "input": "I want a paper plane game, real 3d, you glide down a canyon and don't hit the walls, land it on the little landing pad at the bottom. the plane should feel light like actual paper. and the camera can't be all over the place cause I get motion sick. just browser, one file, nothing to install",
+      "expected": "A 3D browser setup. With the test skills installed, SKILLS picks the 3D scene skill and the camera skill. It does not pick unslop, Phaser or Godot."
+    },
+    {
+      "id": "N5",
+      "input": "make me like a twenty second video for my channel, text flying in saying new season friday, it should look clean not like some AI template",
+      "expected": "A video, not a page. HyperFrames is suggested in IDEAS with its link if it is not installed. No game skills."
     }
   ]
 }
