@@ -31,7 +31,7 @@
 ## What we learned
 
 - Haiku understood this rant without help. All nine games kept the three lives, the ten coins and every exclusion.
-- The best-rated game and two of the four worst-rated games came from xQcite, so results varied a lot between runs.
+- The best-rated game and two of the three worst-rated games came from xQcite, so results varied a lot between runs.
 - The checklist's jump rule did not predict how the jump felt. The two quickest jumps were rated 2, and the best-rated jump was exactly on the 0.7 second limit.
 - In games 1 and 7, xQcite added jump details that the user never said, such as "almost no hang time". Its own rules forbid that. Those games were rated lower than game 5, which kept to "snappy, not floaty". Three games are too few to say that this was the cause.
 - The player's complaints were about things the rant never settled: what happens after a fall, how clear the goal is and where the obstacles go.
