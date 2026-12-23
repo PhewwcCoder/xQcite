@@ -1,7 +1,7 @@
 // Builds the same mini game from the raw rant, a one-line cleanup and xQcite.
 // This uses your plan or API credit. Game numbers are shuffled; key.json says which group made each game.
 //
-// node evals/run-minigame.mjs --model claude-haiku-5-5 --out minigame-haiku [--runs 3] [--claude path/to/claude]
+// node evals/run-minigame.mjs --model claude-haiku-5-5 --out minigame-haiku [--case minigame] [--runs 3] [--claude path/to/claude]
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomInt } from "node:crypto";
@@ -20,7 +20,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = fileURLToPath(new URL(`./results/${arg("--out", `minigame-${model}`)}/`, import.meta.url));
 if (existsSync(join(outDir, "key.json"))) throw new Error("Results already exist. Choose another --out name.");
 mkdirSync(join(outDir, "games"), { recursive: true });
-const spec = JSON.parse(readFileSync(new URL("./cases/minigame.json", import.meta.url), "utf8"));
+const spec = JSON.parse(readFileSync(new URL(`./cases/${arg("--case", "minigame")}.json`, import.meta.url), "utf8"));
 const redact = (s) => s.replaceAll(userInfo().username, "user");
 const parse = (line) => {
   try { return [JSON.parse(line)]; } catch { return []; }

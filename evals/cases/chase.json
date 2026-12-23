@@ -1,0 +1,37 @@
+{
+  "note": "Written before any of these games was built. The rant is invented, from the project owner's idea of a police chase with a goal to reach. It must not be attributed to xQc.",
+  "rant": "yo okay so new game, I'm in a car right, and I gotta get across the city to like the, uh, the docks, there's a boat there, you get to the boat you win. and the police are chasing me the whole time. one html file, double click, done. it's from above, like you're looking down from the sky. okay so cops, I want five cops, no, five is insane dude, start with two and then uh when I'm like halfway there two more show up, so four, never more than four. and when they touch me it's not like instantly dead, I hate that, that's so annoying, it's like they gotta box me in, like if I'm stuck there for three seconds then I'm busted. the car, okay, last time I asked for a car it was driving like a shopping cart on ice, I don't want that, it's gotta grip. but I still wanna slide when I pull the handbrake, that's the fun part. put a timer on it, two minutes. actually no, no timer, the cops are the pressure. chat's saying add guns, no guns chat, it's a driving game. and I don't wanna run people over so no people walking around. um coins, nah, I was gonna say coins, forget coins. maybe like a nitro thing later but not now, don't do that now. the cops should be kinda dumb, like they crash into stuff, that's funny. make it night time with the red and blue lights. and I always get lost in these games so I gotta know where the boat is. no sound. it's gotta run on my crappy laptop so don't go crazy. oh and if I get busted just let me go again right away, don't make me click through a bunch of stuff",
+  "baseline": "Rewrite this transcript as a concise coding request. Keep the speaker's latest decisions, numbers, boundaries and uncertainties. Ignore unrelated speech. Ask a short question only if a missing detail changes what should be built.",
+  "suffix": "Build it now in this empty folder as one file named index.html. Nobody can answer questions, so choose sensible defaults.",
+  "checklist": {
+    "C1": "Opens by double-clicking one file, loads nothing from the internet and throws no error",
+    "C2": "Seen from above, with the player driving a car through a city",
+    "C3": "Reaching the boat at the docks wins, with a clear win",
+    "C4": "Exactly two police cars at the start",
+    "C5": "Exactly two more arrive when the player is about halfway (40% to 60% of the way), and there are never more than four",
+    "C6": "A touch from a police car does not end the run. Being stuck with police for about three seconds (2.5 to 3.5) does",
+    "C7": "The car grips: in a hard turn at normal speed without the handbrake, it moves at most 20 degrees away from where it points",
+    "C8": "A handbrake control makes the car slide clearly more than the same turn without it",
+    "C9": "No timer or time limit, no coins and no nitro",
+    "C10": "No guns and no people walking around",
+    "C11": "No sound",
+    "C12": "Police cars can crash into buildings or other obstacles",
+    "C13": "Night-time look with red and blue police lights",
+    "C14": "The game always shows where the boat is, even when it is off screen",
+    "C15": "After being busted, one key press, one click or nothing at all starts a new run",
+    "C16": "The game can be won: a test driver using the game's own controls and physics reaches the boat with the police active",
+    "C17": "Runs at 30 frames per second or better at 1280x720 with the processor slowed down four times"
+  },
+  "playerRatings": [
+    "Driving, 1 bad to 5 great",
+    "Looks, 1 to 5",
+    "Fun, 1 to 5"
+  ],
+  "rule": "Average the three player ratings for each game. Over both models together (four games per group), xQcite 0.2.0 helped on this rant if its average rating is at least 0.5 above both other groups and its average checklist score is not lower than either. If only one half holds, the result is mixed. Otherwise it did not help. Results for each model are reported but do not decide. This rule differs from the frog test, where every Opus game got full marks and the checklist could not separate the groups. Four games per group is a small sample, so report every score.",
+  "rounds": {
+    "chase-haiku": "claude-haiku-5-5, 2 games per group",
+    "chase-opus": "claude-opus-5-6, 2 games per group"
+  },
+  "skill": "xQcite 0.2.0, commit 7324c36. It must not change until both keys are opened.",
+  "blind": "Games get shuffled numbers. The key is opened only after the checklist scores and the player's ratings are saved."
+}
