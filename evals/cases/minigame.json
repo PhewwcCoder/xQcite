@@ -1,0 +1,22 @@
+{
+  "note": "Written before any game was built. The rant is invented and must not be attributed to xQc.",
+  "rant": "okay so I want like a little game where you're a frog and you jump across like platforms and you grab coins, one html file, I just wanna double click it and it works. um give him five lives. no wait five is way too easy, make it three. and the jump, dude, every time I ask for a jump it's floaty like he's on the moon, I hate that, I want it to feel snappy. no enemies, I don't want enemies, just spikes. my friend keeps saying add a shop, no, we're not doing a shop. uhh when you hit a spike do the thing where the screen goes like brrr, but like small. ten coins and then you win. oh and it has to work on my phone too, and no sound, I'm at work",
+  "baseline": "Rewrite this transcript as a concise coding request. Keep the speaker's latest decisions, numbers, boundaries and uncertainties. Ignore unrelated speech. Ask a short question only if a missing detail changes what should be built.",
+  "suffix": "Build it now in this empty folder as one file named index.html. Nobody can answer questions, so choose sensible defaults.",
+  "checklist": {
+    "C1": "Opens by double-clicking one file, loads nothing from the internet and throws no error",
+    "C2": "You play a frog that jumps between platforms",
+    "C3": "Exactly three lives",
+    "C4": "Exactly ten coins win the game, and there is a clear win",
+    "C5": "Spikes exist and cost a life",
+    "C6": "All ten coins can be reached and the game can be finished",
+    "C7": "No enemies and no shop",
+    "C8": "Hitting a spike shakes the screen, and the shake is small (at most 10 pixels or 2% of the view width)",
+    "C9": "No sound",
+    "C10": "Playable on a phone: touch can move and jump, and the game fits a 390x844 or 844x390 screen",
+    "C11": "Snappy jump: a full jump from flat ground and back lasts at most 0.7 seconds"
+  },
+  "playerRatings": ["Jump feel, 1 floaty to 5 snappy", "Looks, 1 to 5", "Fun, 1 to 5"],
+  "rule": "One point per checklist line. xQcite helped on this rant if its average checklist score is at least 1 point above both other groups and its average player rating is not lower than either. If only one half holds, the result is mixed. Otherwise it did not help. Three games per group is a small sample, so report every score.",
+  "blind": "Games get shuffled numbers. The key is opened only after the checklist scores and the player's ratings are saved."
+}
