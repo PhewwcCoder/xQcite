@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#bfe0d8">
+<title>Frog Hop</title>
+<style>
+  :root {
+    --ink: #20352f;
+    --paper: #fbf5df;
+    --gold: #f2b632;
+    --red: #c2314c;
+    --sl: env(safe-area-inset-left, 0px);
+    --sr: env(safe-area-inset-right, 0px);
+    --st: env(safe-area-inset-top, 0px);
+    --sb: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #26332f;
+    overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: "Trebuchet MS", "Avenir Next", system-ui, sans-serif; color: var(--ink);
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  #hud {
+    position: fixed; top: calc(12px + var(--st)); left: calc(16px + var(--sl)); right: calc(16px + var(--sr));
+    display: flex; justify-content: space-between; align-items: center;
+    pointer-events: none; font-weight: 700; font-size: 24px; line-height: 1;
+  }
+  #lives { font-size: 28px; letter-spacing: 3px; color: var(--red); }
+  #lives .gone { color: rgba(32, 53, 47, .25); }
+  #coins { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+  #coins::before {
+    content: ""; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--gold); border: 3px solid #8a5a10;
+  }
+
+  .pad {
+    position: fixed; bottom: calc(18px + var(--sb)); width: 72px; height: 72px; border-radius: 50%;
+    display: none; place-items: center; pointer-events: none;
+    background: rgba(251, 245, 223, .2); border: 2px solid rgba(251, 245, 223, .55);
+  }
+  .pad svg { width: 32px; height: 32px; fill: var(--paper); }
+  .pad.on { background: rgba(251, 245, 223, .5); }
+  .touch .pad { display: grid; }
+  #padL { left: calc(18px + var(--sl)); }
+  #padR { left: calc(104px + var(--sl)); }
+  #padJ { right: calc(20px + var(--sr)); width: 84px; height: 84px; }
+  @media (orientation: portrait) { .pad { bottom: calc(56px + var(--sb)); } }
+
+  #overlay {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+    background: rgba(32, 53, 47, .45);
+  }
+  #overlay[hidden] { display: none; }
+  #card {
+    background: var(--paper); border: 3px solid var(--ink); border-radius: 18px;
+    padding: 24px 32px; text-align: center; width: min(360px, 100%);
+  }
+  h1 { margin: 0 0 8px; font-size: 34px; line-height: 1.1; }
+  p { margin: 0 0 8px; font-size: 17px; line-height: 1.4; }
+  .touch .keys, body:not(.touch) .taps { display: none; }
+  button {
+    margin-top: 10px; min-height: 48px; padding: 10px 32px; font: inherit; font-weight: 700; font-size: 19px;
+    color: var(--paper); background: #2f6b3a; border: 0; border-radius: 12px; cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:hover { background: #25582f; }
+  button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+</style>
+</head>
+<body>
+<canvas id="game" role="img" aria-label="Frog platformer game"></canvas>
+
+<div id="hud">
+  <div id="lives"></div>
+  <div id="coins"></div>
+</div>
+
+<div class="pad" id="padL"><svg viewBox="0 0 24 24"><path d="M17 3 5 12l12 9z"/></svg></div>
+<div class="pad" id="padR"><svg viewBox="0 0 24 24"><path d="M7 3l12 9-12 9z"/></svg></div>
+<div class="pad" id="padJ"><svg viewBox="0 0 24 24"><path d="M12 4l9 13H3z"/></svg></div>
+
+<div id="overlay">
+  <div id="card" role="dialog" aria-labelledby="title">
+    <h1 id="title">Frog Hop</h1>
+    <p id="msg">Collect 10 coins. Stay off the spikes.</p>
+    <p class="keys">Move with arrows or A / D.<br>Jump with Space, W or Up.</p>
+    <p class="taps">Arrows on the left to move.<br>Tap the right side to jump.</p>
+    <button id="go" type="button">Play</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const canvas = $('game'), ctx = canvas.getContext('2d');
+
+  /* ---------- Tuning (world pixels and seconds) ---------- */
+  const TILE = 40, GOAL = 10, LIVES = 3;
+  const SPEED = 290, ACC_GROUND = 3400, ACC_AIR = 2500;
+  const JUMP = 850;          // peak about 3.2 tiles, reached in 0.30s
+  const G_RISE = 2800;
+  const G_CUT = 7000;        // jump button released early: short hop
+  const G_FALL = 4500;       // falls much faster than it rises
+  const MAX_FALL = 1050;
+  const COYOTE = 0.08, BUFFER = 0.11;
+  const SHAKE_TIME = 0.25, SHAKE_PX = 4;
+  const STEP = 1 / 120;
+
+  /* ---------- Level (tile units; ground surface is row 10) ---------- */
+  const COLS = 84, WORLD_W = COLS * TILE, GROUND_Y = 10 * TILE, PIT_Y = 12 * TILE;
+  const grounds = [[0, 14], [17, 27], [30, 38], [42, 53], [56, 68], [72, 84]]
+    .map(([a, b]) => ({ x: a * TILE, y: GROUND_Y, w: (b - a) * TILE, h: 200 }));
+  const solids = [...grounds, { x: 0, y: PIT_Y, w: WORLD_W, h: 200 }];
+  // One-way platforms: x, y, width
+  const platforms = [
+    [8, 8, 3], [12, 6, 3], [24, 8, 3], [28, 7, 2], [32, 6, 5], [39, 8.5, 2],
+    [44, 8, 2], [48, 6, 3], [65, 8, 2], [69, 8, 2], [73, 6, 3]
+  ].map(([x, y, w]) => ({ x: x * TILE, y: y * TILE, w: w * TILE }));
+  // Spikes: x, base y, width. Every pit is lined with them too.
+  const spikes = [
+    [21, 10, 2], [33, 10, 1], [34, 6, 1], [46, 10, 2], [59, 10, 1], [63, 10, 1], [77, 10, 2],
+    [14, 12, 3], [27, 12, 3], [38, 12, 4], [53, 12, 3], [68, 12, 4]
+  ].map(([x, y, w]) => ({ x: x * TILE, y: y * TILE, w: w * TILE, h: 24 }));
+  const coinSpots = [
+    [5, 9.3], [9.5, 7], [13.5, 5], [22, 7.8], [29, 6], [36, 5], [35.5, 9.3],
+    [40, 7.5], [49.5, 5], [61.5, 9.3], [70, 7], [74.5, 5], [78, 7.7], [82, 9.3]
+  ];
+
+  /* ---------- State ---------- */
+  let state = 'title';       // title | play | over
+  let coins = [], bits = [];
+  let score = 0, lives = LIVES, clock = 0, shake = 0, hurt = 0, overAt = -1e9;
+  let camX = 0;
+  const p = { w: 26, h: 26 };
+  const safe = { x: 0, y: 0 };
+
+  function place(x, y) {
+    Object.assign(p, { x, y, px: x, py: y, vx: 0, vy: 0, ground: true, coyote: 0, buffer: 0, squash: 0 });
+  }
+  function reset() {
+    coins = coinSpots.map(([x, y]) => ({ x: x * TILE, y: y * TILE, got: false }));
+    bits = []; score = 0; lives = LIVES; shake = 0; hurt = 0;
+    safe.x = 2.5 * TILE; safe.y = GROUND_Y - p.h;
+    p.face = 1;
+    place(safe.x, safe.y);
+    camX = 0;
+    updateHud();
+  }
+  function start() {
+    if (state === 'play' || performance.now() - overAt < 450) return;
+    reset();
+    clearInput();
+    state = 'play';
+    $('overlay').hidden = true;
+  }
+  function finish(won) {
+    state = 'over';
+    overAt = performance.now();
+    clearInput();
+    $('title').textContent = won ? 'You win!' : 'Out of lives';
+    $('msg').textContent = won
+      ? `All ${GOAL} coins, with ${lives} ${lives === 1 ? 'life' : 'lives'} to spare.`
+      : `You collected ${score} of ${GOAL} coins.`;
+    document.querySelectorAll('.keys, .taps').forEach(e => e.remove());
+    $('go').textContent = 'Play again';
+    $('overlay').hidden = false;
+    $('go').focus({ preventScroll: true });
+  }
+  function updateHud() {
+    const heart = '\u2665\uFE0E';
+    $('lives').innerHTML = heart.repeat(lives) + '<span class="gone">' + heart.repeat(LIVES - lives) + '</span>';
+    $('lives').setAttribute('aria-label', lives + ' lives');
+    $('coins').textContent = score + ' / ' + GOAL;
+  }
+
+  /* ---------- Input ---------- */
+  const KEYS = {
+    ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+    ArrowUp: 'jump', KeyW: 'jump', Space: 'jump'
+  };
+  const held = new Map();    // key code or pointer id -> action
+  const isHeld = a => { for (const v of held.values()) if (v === a) return true; return false; };
+  function press(id, action) {
+    held.set(id, action);
+    if (action === 'jump') p.buffer = BUFFER;
+    showPads();
+  }
+  function release(id) { held.delete(id); showPads(); }
+  function clearInput() { held.clear(); p.buffer = 0; showPads(); }
+  function showPads() {
+    $('padL').classList.toggle('on', isHeld('left'));
+    $('padR').classList.toggle('on', isHeld('right'));
+    $('padJ').classList.toggle('on', isHeld('jump'));
+  }
+
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (state !== 'play') {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        if (!e.repeat) start();
+      }
+      return;
+    }
+    const a = KEYS[e.code];
+    if (!a) return;
+    e.preventDefault();
+    if (!e.repeat) press(e.code, a);
+  });
+  addEventListener('keyup', e => release(e.code));
+  addEventListener('blur', clearInput);
+  document.addEventListener('visibilitychange', clearInput);
+  addEventListener('contextmenu', e => e.preventDefault());
+
+  const touchOn = () => document.body.classList.add('touch');
+  if (matchMedia('(pointer: coarse)').matches) touchOn();
+  addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touchOn(); }, true);
+
+  // Left half steers (slide between arrows without lifting), right half jumps.
+  const steer = x => {
+    const l = $('padL').getBoundingClientRect(), r = $('padR').getBoundingClientRect();
+    return x < (l.right + r.left) / 2 ? 'left' : 'right';
+  };
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || state !== 'play') return;
+    press(e.pointerId, e.clientX < innerWidth / 2 ? steer(e.clientX) : 'jump');
+  });
+  canvas.addEventListener('pointermove', e => {
+    const a = held.get(e.pointerId);
+    if (a === 'left' || a === 'right') {
+      const next = steer(e.clientX);
+      if (next !== a) press(e.pointerId, next);
+    }
+  });
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => release(e.pointerId));
+  for (const t of ['touchstart', 'touchmove']) {
+    canvas.addEventListener(t, e => e.preventDefault(), { passive: false });
+  }
+  $('go').addEventListener('click', start);
+
+  /* ---------- Simulation ---------- */
+  const hits = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const toward = (v, target, d) => v < target ? Math.min(v + d, target) : Math.max(v - d, target);
+
+  function burst(x, y, color, n, power) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = power * (0.4 + Math.random() * 0.6);
+      bits.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - power * 0.4, t: 0.4, color });
+    }
+  }
+
+  function step(dt) {
+    clock += dt;
+    shake = Math.max(0, shake - dt);
+    for (const b of bits) { b.t -= dt; b.vy += 900 * dt; b.x += b.vx * dt; b.y += b.vy * dt; }
+    bits = bits.filter(b => b.t > 0);
+    p.px = p.x; p.py = p.y;
+    if (state !== 'play') return;
+
+    if (hurt > 0) {          // brief knock-up, then back to safe ground
+      hurt -= dt;
+      p.vy += G_RISE * dt; p.y += p.vy * dt;
+      if (hurt <= 0) {
+        if (lives <= 0) finish(false);
+        else place(safe.x, safe.y);
+      }
+      return;
+    }
+
+    const dir = (isHeld('right') ? 1 : 0) - (isHeld('left') ? 1 : 0);
+    if (dir) p.face = dir;
+    p.vx = toward(p.vx, dir * SPEED, (p.ground ? ACC_GROUND : ACC_AIR) * dt);
+
+    p.coyote = p.ground ? COYOTE : p.coyote - dt;
+    p.buffer -= dt;
+    if (p.buffer > 0 && p.coyote > 0) {
+      p.vy = -JUMP; p.ground = false; p.buffer = p.coyote = 0; p.squash = -0.22;
+    }
+    p.squash = toward(p.squash, 0, 1.8 * dt);
+
+    // Horizontal
+    p.x = Math.max(0, Math.min(WORLD_W - p.w, p.x + p.vx * dt));
+    for (const s of solids) if (hits(p, s)) {
+      p.x = p.x + p.w / 2 < s.x + s.w / 2 ? s.x - p.w : s.x + s.w;
+      p.vx = 0;
+    }
+
+    // Vertical
+    const g = p.vy >= 0 ? G_FALL : isHeld('jump') ? G_RISE : G_CUT;
+    const oldBottom = p.y + p.h, wasGround = p.ground;
+    p.y += p.vy * dt + 0.5 * g * dt * dt;
+    p.vy = Math.min(MAX_FALL, p.vy + g * dt);
+    p.ground = false;
+    let floor = null;
+    if (p.vy >= 0) {
+      for (const s of solids) if (hits(p, s)) floor = s;
+      for (const s of platforms) {
+        if (p.x < s.x + s.w && p.x + p.w > s.x && oldBottom <= s.y + 0.01 && p.y + p.h >= s.y) floor = s;
+      }
+    }
+    if (floor) {
+      if (!wasGround && p.vy > 300) {
+        p.squash = 0.25;
+        burst(p.x + p.w / 2, floor.y, '#e9e2c4', 4, 70);
+      }
+      p.y = floor.y - p.h; p.vy = 0; p.ground = true;
+      // Remember this spot if it is well supported and clear of spikes.
+      const firm = p.x - 8 >= floor.x && p.x + p.w + 8 <= floor.x + floor.w;
+      const clear = !spikes.some(s => Math.abs(s.y - floor.y) < 40 && p.x + p.w + 32 > s.x && p.x - 32 < s.x + s.w);
+      if (firm && clear) { safe.x = p.x; safe.y = p.y; }
+    }
+
+    for (const c of coins) {
+      if (c.got) continue;
+      const dx = c.x - Math.max(p.x, Math.min(c.x, p.x + p.w));
+      const dy = c.y - Math.max(p.y, Math.min(c.y, p.y + p.h));
+      if (dx * dx + dy * dy < 18 * 18) {
+        c.got = true; score++;
+        burst(c.x, c.y, '#f2b632', 8, 150);
+        updateHud();
+        if (score >= GOAL) return finish(true);
+      }
+    }
+
+    // Hitbox is a little smaller than the drawing, in the player's favour.
+    if (spikes.some(s => hits(p, { x: s.x + 6, y: s.y - s.h + 7, w: s.w - 12, h: s.h - 7 }))) {
+      lives--; hurt = 0.45; shake = SHAKE_TIME;
+      p.vx = 0; p.vy = -480; p.ground = false;
+      burst(p.x + p.w / 2, p.y + p.h / 2, '#5fb548', 8, 160);
+      updateHud();
+    }
+  }
+
+  /* ---------- Drawing ---------- */
+  let W = 0, H = 0, scale = 1, dpr = 1, camY = 0, sky;
+  function resize() {
+    const cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+    scale = Math.min(cw, ch) / 480;
+    W = cw / scale; H = ch / scale;
+    camY = GROUND_Y - H * 0.7;   // leaves soil below the action for thumbs
+    sky = ctx.createLinearGradient(0, 0, 0, H * 0.75);
+    sky.addColorStop(0, '#a9d6d6'); sky.addColorStop(1, '#fbeecb');
+  }
+  addEventListener('resize', resize);
+
+  function ellipse(x, y, rx, ry, rot = 0) {
+    ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  }
+  function hills(color, base, amp, speed, seed) {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W + 16; x += 16) {
+      const wx = x + camX * speed + seed;
+      ctx.lineTo(x, base - camY - Math.sin(wx * 0.006) * amp - Math.sin(wx * 0.015 + seed) * amp * 0.4);
+    }
+    ctx.lineTo(W + 16, H); ctx.fill();
+  }
+
+  function drawFrog(x, y) {
+    const air = !p.ground, run = p.ground && Math.abs(p.vx) > 30;
+    const s = p.squash, bob = run ? Math.abs(Math.sin(clock * 16)) * 3 : 0;
+    ctx.save();
+    ctx.translate(x + p.w / 2, y + p.h - bob);
+    ctx.scale(p.face * (1 + s), 1 - s);
+    if (hurt > 0) { ctx.translate(0, -13); ctx.rotate(-(0.45 - hurt) * 6); ctx.translate(0, 13); }
+    ctx.lineWidth = 2; ctx.strokeStyle = '#1f4a26'; ctx.lineJoin = ctx.lineCap = 'round';
+
+    // Back leg
+    ctx.fillStyle = '#3f8f35';
+    if (air) ellipse(-12, -3, 11, 4.5, -0.6); else ellipse(-10, -6, 7.5, 6);
+    ctx.fill(); ctx.stroke();
+    // Body and belly
+    ctx.fillStyle = '#5fb548';
+    ellipse(0, -11, 15, 10.5, air ? -0.15 : 0); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d9ecae';
+    ellipse(4, -6.5, 8.5, 4.5); ctx.fill();
+    // Front foot
+    ctx.fillStyle = '#5fb548';
+    ellipse(air ? 12 : 8, air ? -5 : -2, 5.5, 2.8, air ? 0.5 : 0); ctx.fill(); ctx.stroke();
+    // Eyes
+    for (const ex of [-1, 9]) {
+      ctx.fillStyle = '#5fb548'; ellipse(ex, -21, 5.8, 5.8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ellipse(ex + 1, -21.5, 3.8, 3.8); ctx.fill();
+      ctx.fillStyle = '#17261c';
+      const blink = clock % 3.2 < 0.12;
+      ellipse(ex + 2, -21.5, 2.1, blink ? 0.5 : 2.4); ctx.fill();
+    }
+    // Mouth
+    ctx.beginPath(); ctx.moveTo(4, -11); ctx.quadraticCurveTo(9, -8.5, 13, -12.5); ctx.stroke();
+    ctx.restore();
+  }
+
+  function draw(alpha, dt) {
+    const x = p.px + (p.x - p.px) * alpha, y = p.py + (p.y - p.py) * alpha;
+    const want = x + p.w / 2 + p.vx * 0.28 - W / 2;
+    camX += (want - camX) * (1 - Math.exp(-7 * dt));
+    camX = Math.max(0, Math.min(Math.max(0, WORLD_W - W), camX));
+
+    const k = scale * dpr;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff6da'; ellipse(W * 0.74, H * 0.27, 34, 34); ctx.fill();
+    hills('#b9d9bd', 300, 34, 0.15, 40);
+    hills('#97c4a2', 355, 26, 0.35, 900);
+
+    // Shake is measured in screen pixels so it stays subtle at any size.
+    const m = shake > 0 ? SHAKE_PX * (shake / SHAKE_TIME) / scale : 0;
+    const sx = Math.sin(clock * 95) * m, sy = Math.cos(clock * 80) * m * 0.6;
+    ctx.translate(-camX + sx, -camY + sy);
+    const seen = (ox, ow) => ox < camX + W + 30 && ox + ow > camX - 30;
+
+    // Pit backs, then soil
+    ctx.fillStyle = '#26332f'; ctx.fillRect(camX - 20, GROUND_Y + 6, W + 40, H);
+    ctx.fillStyle = '#4b5a43'; ctx.fillRect(camX - 20, PIT_Y, W + 40, H);
+    for (const g of grounds) {
+      if (!seen(g.x, g.w)) continue;
+      // Widen the outermost soil so shaking never reveals an edge.
+      const l = g.x === 0 ? -20 : g.x, r = g.x + g.w >= WORLD_W ? WORLD_W + 20 : g.x + g.w;
+      ctx.fillStyle = '#4b5a43'; ctx.fillRect(l, g.y, r - l, PIT_Y - g.y + 1);
+      ctx.fillStyle = '#5b6b4e';
+      for (let i = g.x + 18; i < g.x + g.w - 14; i += 46) {
+        ellipse(i, g.y + 32 + (i * 7 % 38), 6, 3.5); ctx.fill();
+      }
+      ctx.fillStyle = '#3f8a4a'; ctx.fillRect(l, g.y, r - l, 10);
+      ctx.beginPath();
+      for (let i = g.x; i < g.x + g.w; i += 20) {
+        ctx.moveTo(i, g.y + 9); ctx.lineTo(i + 10, g.y + 16); ctx.lineTo(i + 20, g.y + 9);
+      }
+      ctx.fill();
+    }
+
+    // Mossy logs
+    for (const s of platforms) {
+      if (!seen(s.x, s.w)) continue;
+      ctx.fillStyle = '#7a5836'; ctx.fillRect(s.x + 2, s.y + 4, s.w - 4, 14);
+      ctx.fillStyle = '#5f4328'; ctx.fillRect(s.x + 2, s.y + 14, s.w - 4, 4);
+      ctx.fillStyle = '#d8b27c'; ellipse(s.x + s.w - 4, s.y + 11, 4, 7); ctx.fill();
+      ctx.fillStyle = '#3f8a4a'; ctx.fillRect(s.x, s.y, s.w, 7);
+    }
+
+    // Spikes
+    ctx.lineJoin = 'round'; ctx.lineWidth = 2;
+    for (const s of spikes) {
+      if (!seen(s.x, s.w)) continue;
+      ctx.fillStyle = '#d8405a'; ctx.strokeStyle = '#6d1428';
+      ctx.beginPath();
+      for (let i = s.x; i < s.x + s.w; i += 20) {
+        ctx.moveTo(i + 1, s.y); ctx.lineTo(i + 10, s.y - s.h); ctx.lineTo(i + 19, s.y); ctx.closePath();
+      }
+      ctx.fill(); ctx.stroke();
+    }
+
+    // Coins
+    for (const c of coins) {
+      if (c.got || !seen(c.x - 12, 24)) continue;
+      const turn = 0.35 + 0.65 * Math.abs(Math.cos(clock * 2.4 + c.x));
+      const cy = c.y + Math.sin(clock * 3 + c.x) * 2;
+      ctx.fillStyle = '#f2b632'; ctx.strokeStyle = '#8a5a10'; ctx.lineWidth = 2.5;
+      ellipse(c.x, cy, 11 * turn, 11); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffe39a'; ellipse(c.x - 2 * turn, cy - 1, 3 * turn, 5.5); ctx.fill();
+    }
+
+    drawFrog(x, y);
+
+    for (const b of bits) {
+      ctx.globalAlpha = Math.min(1, b.t * 4);
+      ctx.fillStyle = b.color; ellipse(b.x, b.y, 3, 3); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ---------- Loop ---------- */
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    last = now; acc += dt;
+    while (acc >= STEP) { step(STEP); acc -= STEP; }
+    draw(acc / STEP, dt);
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  reset();
+  $('go').focus({ preventScroll: true });
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

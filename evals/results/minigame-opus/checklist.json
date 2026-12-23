@@ -1,0 +1,44 @@
+{
+  "note": "Scored before key.json was opened.",
+  "keySha256": "0dc5ceaee84815dcf634f25e2bcb5f736e6c8612e67f43ea430217928f123673",
+  "method": {
+    "C6": "A search bot used each game's own physics and reached every coin. This is stronger than the estimate used for the Haiku games.",
+    "C8": "Shake size read from the code, checked at 1280x720.",
+    "C9": "No audio code. Game 6 also asks the phone to vibrate for 60 ms on a hit.",
+    "C11": "Full held jump at an exact 60 frames per second.",
+    "others": "Tested in the running game in Microsoft Edge on Windows, with touch emulated at 390x844 and 844x390."
+  },
+  "max": 11,
+  "games": {
+    "1": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 517
+    },
+    "2": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 500
+    },
+    "3": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 550
+    },
+    "4": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 567
+    },
+    "5": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 483
+    },
+    "6": {
+      "score": 11,
+      "failed": [],
+      "fullJumpMs": 583
+    }
+  }
+}

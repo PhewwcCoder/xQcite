@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#bfe6d3">
+<title>Pond Hopper</title>
+<style>
+  :root { --ink:#14302f; --cream:#fff6dc; --gold:#ffc53a; --coral:#e5484d; }
+  * { box-sizing:border-box; margin:0; }
+  html, body {
+    position:fixed; inset:0; overflow:hidden; background:#bfe6d3; color:var(--ink);
+    font-family:"Trebuchet MS", "Avenir Next", Verdana, sans-serif;
+    touch-action:none; overscroll-behavior:none;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+    -webkit-tap-highlight-color:transparent;
+  }
+  canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  [hidden] { display:none !important; }
+
+  #hud {
+    position:absolute; left:0; right:0; top:0; pointer-events:none;
+    padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  #lives { display:flex; gap:6px; }
+  #lives svg { width:34px; height:30px; transition:opacity .2s, transform .2s; }
+  #lives svg.lost { opacity:.25; transform:scale(.8); filter:grayscale(1); }
+  #coins {
+    display:flex; align-items:center; gap:8px; font-weight:bold; font-size:24px;
+    font-variant-numeric:tabular-nums;
+  }
+  #coins i { width:24px; height:24px; border-radius:50%; background:var(--gold); border:3px solid var(--ink); }
+
+  #pads { position:absolute; inset:0; pointer-events:none; display:none; }
+  .touch #pads { display:block; }
+  .pad {
+    position:absolute; bottom:calc(16px + env(safe-area-inset-bottom));
+    width:72px; height:72px; border-radius:50%;
+    border:3px solid var(--cream); background:rgba(20,48,47,.45);
+    display:grid; place-items:center; opacity:.85;
+  }
+  .pad svg { width:34px; height:34px; fill:var(--cream); }
+  .pad.on { background:var(--cream); opacity:1; }
+  .pad.on svg { fill:var(--ink); }
+  #padL { left:calc(16px + env(safe-area-inset-left)); }
+  #padR { left:calc(100px + env(safe-area-inset-left)); }
+  #padJ { right:calc(18px + env(safe-area-inset-right)); width:84px; height:84px; }
+
+  #panel { position:absolute; inset:0; display:grid; place-items:center; padding:16px; }
+  #card {
+    width:min(400px, 100%); max-height:100%; padding:22px 24px 24px; text-align:center;
+    background:var(--cream); border:4px solid var(--ink); border-radius:22px;
+  }
+  #card h1 { font-size:clamp(28px, 8vmin, 42px); line-height:1.05; letter-spacing:-.02em; text-wrap:balance; }
+  #card p { margin-top:10px; font-size:16px; line-height:1.4; text-wrap:balance; }
+  .keys { display:block; } .thumbs { display:none; }
+  .touch .keys { display:none; } .touch .thumbs { display:block; }
+  #go {
+    margin-top:18px; min-height:50px; padding:0 30px; font:inherit; font-size:19px; font-weight:bold;
+    color:var(--ink); background:#8fdc4a; border:3px solid var(--ink); border-radius:25px;
+    cursor:pointer; touch-action:manipulation;
+  }
+  #go:hover { background:#a5ea64; }
+  #go:active { transform:translateY(2px); }
+  #go:focus-visible { outline:4px solid var(--coral); outline-offset:3px; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Platform game: a frog hopping over lily pads"></canvas>
+
+<div id="hud">
+  <div id="lives" role="img" aria-label="3 lives"></div>
+  <div id="coins"><i></i><span id="coinText">0 / 10</span></div>
+</div>
+
+<div id="pads" aria-hidden="true">
+  <div class="pad" id="padL"><svg viewBox="0 0 24 24"><path d="M17 3v18L4 12z"/></svg></div>
+  <div class="pad" id="padR"><svg viewBox="0 0 24 24"><path d="M7 3v18l13-9z"/></svg></div>
+  <div class="pad" id="padJ"><svg viewBox="0 0 24 24"><path d="M12 3 2 14h6v7h8v-7h6z"/></svg></div>
+</div>
+
+<div id="panel">
+  <div id="card" role="dialog" aria-labelledby="title">
+    <h1 id="title">Pond Hopper</h1>
+    <p id="msg">Collect all ten coins. Mind the spikes: you have three lives.</p>
+    <p id="help">
+      <span class="keys">Move with the arrow keys or A and D. Jump with Space, W or Up. Hold to jump higher.</span>
+      <span class="thumbs">Left thumb moves, right thumb jumps. Hold to jump higher.</span>
+    </p>
+    <button id="go" type="button">Start hopping</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- Tuning ---------- */
+const T = 40;                       // tile size in world units
+const STEP = 1 / 120;               // fixed physics step
+const RUN = 290, ACC_GROUND = 3400, ACC_AIR = 2500, FRICTION = 3800;
+const JUMP_H = 3.3 * T, JUMP_T = 0.31;         // height and time to the top
+const GRAV = 2 * JUMP_H / (JUMP_T * JUMP_T);   // rising gravity
+const JUMP_V = GRAV * JUMP_T;
+const FALL = 1.45, CUT = 2.4;       // heavier when falling / when jump is released early
+const MAX_FALL = 920;
+const COYOTE = 0.08, BUFFER = 0.11; // forgiveness windows, in seconds
+const LIVES = 3;
+const SHAKE_T = 0.35;
+
+/* ---------- Level (all in tiles) ---------- */
+const W = 90 * T, GROUND = 11 * T;
+const PITS = [[14, 2], [27, 3], [44, 6], [62, 3], [74, 6]];  // every pit has a spiked floor
+const solids = [];
+{
+  let x = 0;
+  for (const [px, n] of PITS) { solids.push(rect(x, 11, px - x, 1)); x = px + n; }
+  solids.push(rect(x, 11, 82 - x, 1));
+  solids.push(rect(0, 12, 90, 3));
+  solids.push(rect(82, 10, 2, 2), rect(84, 9, 6, 3));        // steps up to the last coin
+}
+const pads = [
+  [7, 9, 3], [17, 9, 3], [20, 7, 3], [33, 9, 3], [36, 7, 3], [39, 5, 3],
+  [46, 9, 2], [52, 9, 2], [55, 7, 3], [59, 9, 2],
+  [67, 9, 2], [70, 7, 2], [67, 5, 2], [75.5, 9, 1.5], [78, 9, 1.5]
+].map(p => rect(p[0], p[1], p[2], 0.4));
+const spikes = [
+  ...PITS.map(([x, n]) => ({ x, y: 11, n })),
+  { x: 23, y: 10, n: 1 }, { x: 36, y: 10, n: 2 }, { x: 55, y: 10, n: 2 }, { x: 70, y: 10, n: 2 }
+].map(s => ({
+  x: s.x * T, y: s.y * T, n: s.n,
+  hit: { x: s.x * T + 7, y: s.y * T + 16, w: s.n * T - 14, h: 24 }  // kinder than it looks
+}));
+const COINS = [
+  [5, 10], [8, 8], [21, 6], [28, 8], [40, 4], [46.5, 7], [56, 6], [63, 8], [67.5, 4], [87, 8]
+];
+const coins = COINS.map(([x, y]) => ({ x: (x + .5) * T, y: (y + .5) * T, got: false }));
+
+function rect(x, y, w, h) { return { x: x * T, y: y * T, w: w * T, h: h * T }; }
+const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- State ---------- */
+const $ = id => document.getElementById(id);
+const canvas = $('c'), ctx = canvas.getContext('2d');
+const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const p = { x: 0, y: 0, w: 26, h: 26, ox: 0, oy: 0, vx: 0, vy: 0, face: 1,
+            ground: false, coyote: 0, buffer: 0, squash: 0, safeT: 0, spin: 0 };
+const safe = { x: 0, y: 0 };
+let state = 'title';                // title | play | hurt | win | over
+let lives = LIVES, got = 0, clock = 0, time = 0, stateT = 0, shake = 0;
+let panelAt = 0, panelReady = 0;
+let bits = [];
+const cam = { x: 0, y: 0 };
+
+function reset() {
+  lives = LIVES; got = 0; clock = 0; shake = 0; bits = [];
+  coins.forEach(c => { c.got = false; });
+  safe.x = 2 * T; safe.y = GROUND - p.h;
+  place();
+  hud();
+  cam.x = camTarget().x; cam.y = camTarget().y;
+}
+function place() {
+  p.x = p.ox = safe.x; p.y = p.oy = safe.y;
+  p.vx = p.vy = p.spin = p.squash = p.buffer = p.coyote = 0;
+  p.ground = true;
+}
+function setState(s) { state = s; stateT = 0; }
+
+/* ---------- HUD and panel ---------- */
+$('lives').innerHTML = Array(LIVES).fill(
+  '<svg viewBox="0 0 34 30"><g fill="#8fdc4a" stroke="#14302f" stroke-width="2.5">' +
+  '<circle cx="9" cy="9" r="6.5"/><circle cx="25" cy="9" r="6.5"/><ellipse cx="17" cy="18" rx="15" ry="10"/></g>' +
+  '<ellipse cx="17" cy="16" rx="12.5" ry="7" fill="#8fdc4a"/><circle cx="9" cy="9" r="2.6" fill="#14302f"/>' +
+  '<circle cx="25" cy="9" r="2.6" fill="#14302f"/><path d="M10 19q7 5 14 0" fill="none" stroke="#14302f" stroke-width="2.2" stroke-linecap="round"/></svg>'
+).join('');
+
+function hud() {
+  [...$('lives').children].forEach((el, i) => el.classList.toggle('lost', i >= lives));
+  $('lives').setAttribute('aria-label', lives + (lives === 1 ? ' life' : ' lives'));
+  $('coinText').textContent = got + ' / ' + coins.length;
+}
+function showPanel(title, msg, button) {
+  $('title').textContent = title; $('msg').textContent = msg; $('go').textContent = button;
+  $('help').hidden = true;
+  $('panel').hidden = false;
+  panelReady = performance.now() + 400;   // so a jump press can't skip the result
+  $('go').focus({ preventScroll: true });
+}
+function start() {
+  if ($('panel').hidden || performance.now() < panelReady) return;
+  $('panel').hidden = true;
+  $('go').blur();
+  reset();
+  setState('play');
+}
+$('go').addEventListener('click', start);
+
+/* ---------- Input ---------- */
+const keys = new Set(), touches = new Map();
+const KEYMAP = {
+  ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R',
+  ArrowUp: 'J', KeyW: 'J', Space: 'J'
+};
+const held = a => {
+  for (const k of keys) if (KEYMAP[k] === a) return true;
+  for (const v of touches.values()) if (v === a) return true;
+  return false;
+};
+const press = a => { if (a === 'J' && state === 'play') p.buffer = BUFFER; };
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$('panel').hidden) {
+    if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) start(); }
+    return;
+  }
+  const a = KEYMAP[e.code];
+  if (!a) return;
+  e.preventDefault();
+  if (!e.repeat) { keys.add(e.code); press(a); }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+
+function setTouch() {
+  if (!document.body.classList.contains('touch')) document.body.classList.add('touch');
+}
+if (window.matchMedia && matchMedia('(pointer: coarse)').matches) setTouch();
+
+// The whole left half steers and the whole right half jumps, so thumbs need not be precise.
+function zone(e) {
+  if (e.clientX > innerWidth / 2) return 'J';
+  const l = $('padL').getBoundingClientRect(), r = $('padR').getBoundingClientRect();
+  return e.clientX < (l.right + r.left) / 2 ? 'L' : 'R';
+}
+function lightPads() {
+  $('padL').classList.toggle('on', held('L'));
+  $('padR').classList.toggle('on', held('R'));
+  $('padJ').classList.toggle('on', held('J'));
+}
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return;
+  setTouch();
+  if (!$('panel').hidden) return;
+  const a = zone(e);
+  touches.set(e.pointerId, a); press(a); lightPads();
+});
+addEventListener('pointermove', e => {
+  const was = touches.get(e.pointerId);
+  if (!was || was === 'J') return;             // a jumping thumb stays a jumping thumb
+  const a = zone(e);
+  if (a !== 'J' && a !== was) { touches.set(e.pointerId, a); lightPads(); }
+});
+const lift = e => { if (touches.delete(e.pointerId)) lightPads(); };
+addEventListener('pointerup', lift);
+addEventListener('pointercancel', lift);
+canvas.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+document.addEventListener('gesturestart', e => e.preventDefault());
+addEventListener('contextmenu', e => e.preventDefault());
+const letGo = () => { keys.clear(); touches.clear(); lightPads(); };
+addEventListener('blur', letGo);
+document.addEventListener('visibilitychange', letGo);
+
+/* ---------- Layout ---------- */
+let vw = 0, vh = 0, scale = 1, sky = null;
+function resize() {
+  const cw = Math.max(1, innerWidth), ch = Math.max(1, innerHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  const s = Math.min(ch / 520, cw / 440);      // always show at least 11 tiles across
+  vw = cw / s; vh = ch / s; scale = s * dpr;
+  sky = ctx.createLinearGradient(0, 0, 0, vh);
+  sky.addColorStop(0, '#8fd3cf'); sky.addColorStop(.45, '#cdebcf'); sky.addColorStop(.8, '#fff0bd');
+  const t = camTarget(); cam.x = t.x; cam.y = t.y;
+}
+function camTarget() {
+  const px = p.x + p.w / 2, tall = vh > vw;
+  const base = GROUND - vh * (tall ? .62 : .77); // leaves earth under the thumbs
+  return {
+    x: clamp(px - vw / 2 + p.face * Math.min(70, vw * .1), 0, Math.max(0, W - vw)),
+    y: Math.min(base, p.y - vh * .3)
+  };
+}
+addEventListener('resize', resize);
+
+/* ---------- Simulation ---------- */
+function puff(x, y, n, color, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = speed * (.4 + Math.random() * .6);
+    bits.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - speed * .4,
+                r: 2 + Math.random() * 3, t: 0, life: .35 + Math.random() * .3, color });
+  }
+}
+
+function step(dt) {
+  time += dt; stateT += dt;
+  p.ox = p.x; p.oy = p.y;
+  shake = Math.max(0, shake - dt);
+  p.squash *= Math.exp(-14 * dt);
+  for (const b of bits) { b.t += dt; b.vy += 700 * dt; b.x += b.vx * dt; b.y += b.vy * dt; }
+  if (bits.length) bits = bits.filter(b => b.t < b.life);
+
+  if (state === 'hurt') { stepHurt(dt); return; }
+  if (state === 'over') return;
+  if (state === 'play') clock += dt;
+  if (state === 'win') {
+    if (Math.random() < dt * 14 && stateT < 3)
+      puff(p.x + (Math.random() - .5) * 300, p.y - 60 - Math.random() * 120, 5,
+           ['#ffc53a', '#e5484d', '#8fdc4a', '#fff6dc'][Math.random() * 4 | 0], 160);
+    if (p.ground && !calm && stateT < 6) p.vy = -420;           // happy hops
+    if (panelAt && stateT > panelAt) {
+      panelAt = 0;
+      const s = Math.round(clock), m = Math.floor(s / 60);
+      showPanel('You win!', 'All ten coins in ' + (m ? m + ' min ' : '') + (s % 60) + ' s, with ' +
+        lives + (lives === 1 ? ' life' : ' lives') + ' to spare.', 'Play again');
+    }
+  }
+  move(dt);
+  if (state === 'play') touchThings(dt);
+}
+
+function move(dt) {
+  const playing = state === 'play';
+  const dir = playing ? (held('R') ? 1 : 0) - (held('L') ? 1 : 0) : 0;
+  const jumpHeld = playing && held('J');
+
+  if (dir) {
+    p.face = dir;
+    const acc = (p.ground ? ACC_GROUND : ACC_AIR) * (p.vx * dir < 0 ? 1.6 : 1);
+    p.vx = clamp(p.vx + dir * acc * dt, -RUN, RUN);
+  } else {
+    const f = FRICTION * (p.ground ? 1 : .6) * dt;
+    p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
+  }
+
+  p.coyote = p.ground ? COYOTE : p.coyote - dt;
+  if (p.buffer > 0 && p.coyote > 0) {
+    p.vy = -JUMP_V; p.buffer = 0; p.coyote = 0; p.ground = false; p.squash = -.14;
+    puff(p.x + p.w / 2, p.y + p.h, 4, '#fff6dc', 70);
+  }
+  p.buffer -= dt;
+
+  const g = GRAV * (p.vy >= 0 ? FALL : (jumpHeld || !playing ? 1 : CUT));
+  p.vy = Math.min(MAX_FALL, p.vy + g * dt);
+
+  // Horizontal, then vertical, so corners resolve cleanly.
+  p.x = clamp(p.x + p.vx * dt, 0, W - p.w);
+  for (const r of solids) if (overlap(p, r)) {
+    p.x = p.vx > 0 ? r.x - p.w : r.x + r.w;
+    p.vx = 0;
+  }
+
+  const was = p.ground, foot = p.y + p.h, speed = p.vy;
+  p.y += p.vy * dt;
+  p.ground = false;
+  let on = null;
+  for (const r of solids) if (overlap(p, r)) {
+    if (p.vy >= 0) { p.y = r.y - p.h; p.ground = true; on = r; } else p.y = r.y + r.h;
+    p.vy = 0;
+  }
+  if (p.vy >= 0) for (const r of pads) {       // lily pads: solid only from above
+    if (p.x < r.x + r.w && p.x + p.w > r.x && foot <= r.y + .01 && p.y + p.h >= r.y) {
+      p.y = r.y - p.h; p.vy = 0; p.ground = true; on = r;
+    }
+  }
+  if (p.ground && !was && speed > 200) {
+    p.squash = .32;
+    puff(p.x + p.w / 2, p.y + p.h, 3, '#fff6dc', 60);
+  }
+  // Remember the last firm footing that isn't beside a spike; that's where a hurt frog returns.
+  if (on && state === 'play' && p.x >= on.x && p.x + p.w <= on.x + on.w) {
+    const area = { x: p.x - 45, y: p.y - 10, w: p.w + 90, h: p.h + 30 };
+    if (!spikes.some(s => overlap(area, s.hit))) { safe.x = p.x; safe.y = p.y; }
+  }
+}
+
+function touchThings(dt) {
+  for (const c of coins) {
+    if (c.got) continue;
+    const dx = c.x - clamp(c.x, p.x, p.x + p.w), dy = c.y - clamp(c.y, p.y, p.y + p.h);
+    if (dx * dx + dy * dy < 16 * 16) {
+      c.got = true; got++; hud();
+      puff(c.x, c.y, 10, '#ffc53a', 170);
+      if (got === coins.length) { setState('win'); panelAt = 1.1; return; }
+    }
+  }
+  p.safeT = Math.max(0, p.safeT - dt);
+  if (p.safeT === 0 && spikes.some(s => overlap(p, s.hit))) {
+    lives--; hud();
+    shake = SHAKE_T;
+    puff(p.x + p.w / 2, p.y + p.h / 2, 12, '#e5484d', 200);
+    if (navigator.vibrate) { try { navigator.vibrate(60); } catch (_) {} }
+    p.vx = -p.face * 90; p.vy = -480; p.buffer = 0;
+    setState('hurt');
+  }
+}
+
+function stepHurt(dt) {
+  if (stateT < .06) return;                    // a tiny freeze gives the hit some weight
+  p.vy += GRAV * .7 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+  p.spin += 11 * dt * -p.face;
+  if (stateT < .7) return;
+  if (lives > 0) { place(); p.safeT = 1; setState('play'); return; }
+  setState('over');
+  showPanel('Out of lives', 'You found ' + got + ' of ten coins. The pond has been reset for another go.', 'Try again');
+}
+
+/* ---------- Drawing ---------- */
+const INK = '#14302f';
+function ell(x, y, rx, ry, rot) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); }
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+const noise = i => { const v = Math.sin(i * 127.1) * 43758.5453; return v - Math.floor(v); };
+
+function drawBack() {
+  ctx.fillStyle = sky; ctx.fillRect(-20, -20, vw + 40, vh + 40);
+  const horizon = GROUND - cam.y;
+  ctx.fillStyle = '#fffbe6'; ell(vw * .72 - cam.x * .02, horizon - 250, 52, 52); ctx.fill();
+  // Two depths of hills and reeds, scrolling slower than the ground.
+  for (const [k, col, gap, h] of [[.18, '#a5d8c0', 260, 150], [.4, '#74bda6', 190, 90]]) {
+    ctx.fillStyle = col;
+    const off = cam.x * k, a = Math.floor(off / gap) - 1, b = Math.ceil((off + vw) / gap) + 1;
+    for (let i = a; i <= b; i++) {
+      ell(i * gap - off, horizon + 20, gap * .8, h * (.7 + noise(i + h) * .6)); ctx.fill();
+    }
+  }
+  ctx.strokeStyle = '#4d9c8a'; ctx.fillStyle = '#4d9c8a'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  const off = cam.x * .6, gap = 58;
+  for (let i = Math.floor(off / gap) - 1; i <= Math.ceil((off + vw) / gap) + 1; i++) {
+    if (noise(i) < .35) continue;
+    const x = i * gap - off + noise(i + 9) * 30, h = 50 + noise(i + 3) * 75;
+    const sway = calm ? 0 : Math.sin(time * 1.1 + i) * 4;
+    ctx.beginPath(); ctx.moveTo(x, horizon + 6); ctx.quadraticCurveTo(x, horizon - h / 2, x + sway, horizon - h); ctx.stroke();
+    ell(x + sway, horizon - h, 6, 15); ctx.fill();
+  }
+}
+
+function drawGround(x0, x1) {
+  const bottom = cam.y + vh + 30;
+  ctx.fillStyle = '#23504c';
+  for (const r of solids) {
+    if (r.x > x1 || r.x + r.w < x0) continue;
+    ctx.fillRect(r.x, r.y, r.w, (r.y >= 12 * T ? Math.max(bottom, r.y + r.h) : r.y + r.h + 1) - r.y);
+  }
+  // Pebbles buried in the mud
+  ctx.fillStyle = '#316660';
+  for (let i = Math.floor(x0 / 70); i <= x1 / 70; i++) for (let j = 0; j < 7; j++) {
+    const y = 12.5 * T + j * 62 + noise(i * 7 + j) * 30;
+    if (y < bottom) { ell(i * 70 + noise(i + j * 31) * 60, y, 7 + noise(i * 3 + j) * 7, 5); ctx.fill(); }
+  }
+  // Moss along every walkable top
+  for (const r of solids) {
+    if (r.y >= 12 * T || r.x > x1 || r.x + r.w < x0) continue;
+    ctx.fillStyle = '#3f9d6b'; ctx.fillRect(r.x, r.y, r.w, 9);
+    for (let x = Math.max(r.x, Math.floor(x0 / 20) * 20); x < Math.min(r.x + r.w, x1 + 20); x += 20) {
+      ell(x + 10, r.y + 8, 10, 4 + noise(x) * 5); ctx.fill();
+    }
+    ctx.fillStyle = '#6cc487'; ctx.fillRect(r.x, r.y, r.w, 3);
+  }
+}
+
+function drawPad(r) {
+  const mid = r.x + r.w / 2;
+  ctx.strokeStyle = '#2f7f69'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  for (const s of [-1, 1]) {
+    const x = mid + s * r.w * .22, sway = calm ? 0 : Math.sin(time * 1.6 + x) * 4;
+    ctx.beginPath(); ctx.moveTo(x, r.y + 12); ctx.quadraticCurveTo(x, r.y + 24, x + sway, r.y + 32 + s * 5); ctx.stroke();
+  }
+  roundRect(r.x, r.y + 1.5, r.w, 15, 7.5);
+  ctx.fillStyle = '#1f8a70'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
+  ctx.strokeStyle = '#5cc3a0'; ctx.beginPath(); ctx.moveTo(r.x + 9, r.y + 6); ctx.lineTo(r.x + r.w - 9, r.y + 6); ctx.stroke();
+}
+
+function drawSpikes(s) {
+  ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = INK;
+  const base = s.y + T;
+  for (let i = 0; i < s.n * 2; i++) {
+    const x = s.x + i * 20;
+    ctx.beginPath(); ctx.moveTo(x + 1, base); ctx.lineTo(x + 10, s.y + 9); ctx.lineTo(x + 19, base); ctx.closePath();
+    ctx.fillStyle = '#e5484d'; ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffd9cf';
+    ctx.beginPath(); ctx.moveTo(x + 10, s.y + 13); ctx.lineTo(x + 7, s.y + 21); ctx.lineTo(x + 13, s.y + 21); ctx.closePath(); ctx.fill();
+  }
+}
+
+function drawCoin(x, y, i) {
+  const turn = calm ? 1 : Math.max(.18, Math.abs(Math.cos(time * 2.6 + i)));
+  const by = y + (calm ? 0 : Math.sin(time * 3 + i) * 3);
+  ell(x, by, 13 * turn, 13); ctx.fillStyle = '#ffc53a'; ctx.fill();
+  ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
+  if (turn > .4) { ell(x, by, 6 * turn, 7); ctx.strokeStyle = '#d98a12'; ctx.lineWidth = 2.5; ctx.stroke(); }
+}
+
+function drawFrog(x, y) {
+  if (state === 'play' && p.safeT > 0 && Math.floor(p.safeT * 12) % 2) return;
+  const air = !p.ground || state === 'hurt', hurt = state === 'hurt' || state === 'over';
+  const running = !air && Math.abs(p.vx) > 30;
+  const bob = running ? Math.abs(Math.sin(time * 16)) * 5 : 0;
+  const breathe = !air && !running && !calm ? Math.sin(time * 3) * .025 : 0;
+  const stretch = air ? clamp(Math.abs(p.vy) / 4200, 0, .18) : 0;
+  const sq = p.squash + breathe - stretch;
+
+  ctx.save();
+  ctx.translate(x + p.w / 2, y + p.h);
+  if (hurt) { ctx.translate(0, -13); ctx.rotate(p.spin); ctx.translate(0, 13); }
+  ctx.scale(p.face * (1 + sq), 1 - sq);
+  ctx.translate(0, -bob);
+  ctx.lineJoin = ctx.lineCap = 'round';
+
+  // Legs: folded on the ground, trailing in the air
+  const leg = (color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath();
+    if (air) { ctx.moveTo(-9, -8); ctx.lineTo(-17, -1); ctx.lineTo(-13, 7); ctx.moveTo(8, -7); ctx.lineTo(14, 1); }
+    else { ctx.moveTo(-10, -8); ctx.lineTo(-15, -3); ctx.lineTo(-7, -3); ctx.moveTo(8, -8); ctx.lineTo(9, -3); ctx.lineTo(14, -3); }
+    ctx.stroke();
+  };
+  leg(INK, 9); leg('#6fc132', 4.5);
+
+  ctx.strokeStyle = INK; ctx.lineWidth = 3;
+  ctx.fillStyle = '#8fdc4a';
+  ell(-1, -23, 6.5, 6.5); ctx.fill(); ctx.stroke();
+  ell(10, -23, 6.5, 6.5); ctx.fill(); ctx.stroke();
+  ell(0, -13, 17, 11.5); ctx.fill(); ctx.stroke();
+  ell(4, -18, 10, 5); ctx.fill();               // hides the seam under the eyes
+  ell(4, -8, 10, 4.5); ctx.fillStyle = '#eaf7b8'; ctx.fill();
+  ctx.fillStyle = '#6fc132'; ell(-9, -15, 2.5, 2); ctx.fill(); ell(-12, -10, 2, 1.6); ctx.fill();
+
+  ctx.fillStyle = INK; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  const blink = !hurt && time % 3.4 < .12;
+  for (const ex of [0, 11]) {
+    ctx.beginPath();
+    if (hurt) { ctx.moveTo(ex - 2.5, -26); ctx.lineTo(ex + 2.5, -21); ctx.moveTo(ex + 2.5, -26); ctx.lineTo(ex - 2.5, -21); ctx.stroke(); }
+    else if (blink || state === 'win') { ctx.arc(ex, -22, 3, Math.PI, 0); ctx.stroke(); }
+    else { ell(ex, -23.5, 2.8, 3.3); ctx.fill(); ctx.fillStyle = '#fff'; ell(ex + 1, -24.8, 1, 1); ctx.fill(); ctx.fillStyle = INK; }
+  }
+  ctx.beginPath();
+  if (hurt) { ell(8, -12, 2.5, 3); ctx.fill(); }
+  else { ctx.moveTo(1, -14); ctx.quadraticCurveTo(8, -10, 14, -15); ctx.stroke(); }
+  ctx.restore();
+}
+
+// When no coin is on screen, a marker at the edge points toward the nearest one left.
+function drawHint() {
+  if (state !== 'play') return;
+  let best = null;
+  for (const c of coins) {
+    if (c.got) continue;
+    if (c.x > cam.x - 10 && c.x < cam.x + vw + 10) return;
+    if (!best || Math.abs(c.x - p.x) < Math.abs(best.x - p.x)) best = c;
+  }
+  if (!best) return;
+  const d = best.x > p.x ? 1 : -1, x = d > 0 ? vw - 50 : 50, y = vh * .3;
+  drawCoin(x, y, 0);
+  ctx.fillStyle = INK; ctx.beginPath();
+  ctx.moveTo(x + d * 31, y); ctx.lineTo(x + d * 20, y - 9); ctx.lineTo(x + d * 20, y + 9); ctx.closePath(); ctx.fill();
+}
+
+function draw(alpha) {
+  const k = shake / SHAKE_T, amp = (calm ? 2 : 8) * k * k;
+  const sx = Math.sin(shake * 95) * amp, sy = Math.cos(shake * 120) * amp * .7;
+  ctx.setTransform(scale, 0, 0, scale, sx * scale, sy * scale);
+  drawBack();
+  ctx.save();
+  ctx.translate(-cam.x, -cam.y);
+  const x0 = cam.x - 40, x1 = cam.x + vw + 40, seen = (x, w) => x < x1 && x + w > x0;
+  for (const s of spikes) if (seen(s.x, s.n * T)) drawSpikes(s);
+  drawGround(x0, x1);
+  for (const r of pads) if (seen(r.x, r.w)) drawPad(r);
+  coins.forEach((c, i) => { if (!c.got && seen(c.x - 20, 40)) drawCoin(c.x, c.y, i); });
+  drawFrog(p.ox + (p.x - p.ox) * alpha, p.oy + (p.y - p.oy) * alpha);
+  for (const b of bits) {
+    ctx.globalAlpha = 1 - b.t / b.life; ctx.fillStyle = b.color;
+    ell(b.x, b.y, b.r, b.r); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  drawHint();
+}
+
+/* ---------- Loop ---------- */
+let last = 0, acc = 0;
+function frame(now) {
+  const dt = clamp((now - last) / 1000, 0, .05);
+  last = now; acc += dt;
+  while (acc >= STEP) { step(STEP); acc -= STEP; }
+  if (state !== 'hurt' && state !== 'over') {  // hold the camera still while the frog tumbles
+    const t = camTarget();
+    cam.x += (t.x - cam.x) * (1 - Math.exp(-8 * dt));
+    cam.y += (t.y - cam.y) * (1 - Math.exp(-6 * dt));
+  }
+  draw(acc / STEP);
+  requestAnimationFrame(frame);
+}
+resize();
+reset();
+$('go').focus({ preventScroll: true });
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
