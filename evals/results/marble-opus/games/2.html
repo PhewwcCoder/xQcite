@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heavy Marble</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#f3a468;color:#fff6e6;
+    font-family:"Trebuchet MS","Segoe UI",sans-serif}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  #fade{position:fixed;inset:0;background:#ffd9a8;opacity:0;pointer-events:none;transition:opacity .2s}
+  .card{position:fixed;left:clamp(20px,5vw,72px);bottom:clamp(20px,7vh,72px);max-width:min(400px,calc(100vw - 88px));
+    background:#17343df0;padding:22px 26px 24px;border-radius:6px;transition:opacity .4s,visibility .4s}
+  .card[hidden]{display:block;opacity:0;visibility:hidden}
+  h1{margin:0 0 8px;font-size:34px;line-height:1.05}
+  p{margin:0;font-size:16px;line-height:1.5}
+  dl{margin:14px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:15px}
+  dt{font-weight:700;color:#ffc27d} dd{margin:0}
+  button{margin-top:18px;font:700 16px "Trebuchet MS","Segoe UI",sans-serif;padding:11px 18px;border:0;border-radius:4px;
+    background:#ffc27d;color:#17343d;cursor:pointer}
+  button:hover{background:#ffd9a8} button:focus-visible{outline:3px solid #fff6e6;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="fade"></div>
+<section class="card" id="intro">
+  <h1>Heavy Marble</h1>
+  <p id="msg">Loading the sky&hellip;</p>
+  <dl>
+    <dt>W / Up</dt><dd>Go fast</dd>
+    <dt>A D / Left Right</dt><dd>Steer</dd>
+    <dt>S / Down</dt><dd>Brake</dd>
+    <dt>R</dt><dd>Back to the last checkpoint</dd>
+  </dl>
+</section>
+<section class="card" id="won" hidden aria-live="polite">
+  <h1>Through the ring!</h1>
+  <p>You made it all the way down.</p>
+  <button id="again">Roll again (Enter)</button>
+</section>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const fail = text => { $('intro').hidden = false; $('msg').textContent = text; };
+
+let THREE;
+for (const cdn of ['https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/']) {
+  try { THREE = await import(cdn + 'three@0.187.0/build/three.module.js'); break; } catch (e) { console.warn(e); }
+}
+if (!THREE) fail('Could not load the 3D library. Check your internet, then refresh.');
+else {
+  try { run(); }
+  catch (e) { console.error(e); fail('The 3D view could not start. Turn on hardware acceleration in your browser, then refresh.'); }
+}
+
+function run() {
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const { sin, cos, PI, min, max, abs, exp, floor, sqrt } = Math;
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => t * t * (3 - 2 * t);
+const rad = d => d * PI / 180;
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+/* ---------- things worth tweaking ---------- */
+const R = 1;                    // marble radius
+const FEEL = {
+  gravity: 32, thrust: 15, topSpeed: 28, brake: 22, steer: 18, counterSteer: 27,
+  airThrust: 4, airSteer: 7, bounce: 0.16,
+};
+const SKIN = { a: '#0f8f8a', b: '#ffb046', c: '#fff1d6', tint: '#d3f3ea' };   // marble colours
+
+/* ---------- renderer ---------- */
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
+let resScale = min(window.devicePixelRatio || 1, 1.25);
+renderer.setPixelRatio(resScale);
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog('#f7ae72', 140, 950);
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.5, 2600);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / max(1, innerHeight);
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight, false);
+});
+
+/* ---------- track: each segment eases into its turn, slope and width ---------- */
+// len, turn (deg, + is right), pitch (deg at the end), half width, rails
+const SEGS = [
+  { len: 40,  turn: 0,   pitch: 0,   half: 5.8, rails: 'LR' },
+  { len: 60,  turn: 0,   pitch: -10, half: 5.5, rails: '' },
+  { len: 80,  turn: -50, pitch: -6,  half: 5.5, rails: 'R' },
+  { len: 90,  turn: 80,  pitch: -5,  half: 5.5, rails: 'L' },
+  { len: 40,  turn: 0,   pitch: 0,   half: 5.5, rails: '', cp: 22 },
+  { len: 60,  turn: 0,   pitch: 0,   half: 5.2, rails: '', hammer: 32, period: 3.3 },
+  { len: 90,  turn: -70, pitch: -8,  half: 5,   rails: 'R', cp: 6 },
+  { len: 80,  turn: 60,  pitch: -4,  half: 5.2, rails: '' },
+  { len: 40,  turn: 0,   pitch: 0,   half: 5,   rails: '', cp: 34 },
+  { len: 40,  turn: 0,   pitch: 0,   half: 4.6, rails: '' },
+  { len: 24,  turn: 0,   pitch: 0,   half: 5,   rails: '', gap: true },
+  { len: 45,  turn: 0,   pitch: 0,   half: 5,   rails: '', cp: 18 },
+  { len: 70,  turn: 0,   pitch: -15, half: 5,   rails: '' },
+  { len: 60,  turn: 0,   pitch: 0,   half: 5.5, rails: 'LR', cp: 50 },
+  { len: 130, turn: 65,  pitch: -2,  half: 5.5, rails: 'L' },
+  { len: 110, turn: -70, pitch: -4,  half: 5,   rails: 'R' },
+  { len: 34,  turn: 0,   pitch: 0,   half: 4.4, rails: '', cp: 14 },
+  { len: 70,  turn: 0,   pitch: 0,   half: 3.9, rails: '', hammer: 36, period: 2.8 },
+  { len: 80,  turn: 45,  pitch: -3,  half: 5,   rails: 'L', cp: 8 },
+  { len: 80,  turn: -40, pitch: 0,   half: 5,   rails: 'R' },
+  { len: 40,  turn: 0,   pitch: 0,   half: 5.5, rails: '' },
+  { len: 90,  turn: 0,   pitch: 0,   half: 5.5, rails: 'LR', ring: 25 },
+];
+const F = [];                   // one frame per unit of track
+const cps = [8], hammers = [];
+let ringAt = 0, gap0 = 0, gap1 = 0;
+{
+  const p = V(0, 90, 0);
+  let yaw = 0, pitch = 0, half = SEGS[0].half;
+  const put = (seg, k) => {
+    const cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch);
+    const t = V(sy * cp, sp, -cy * cp), r0 = V(cy, 0, sy), u0 = V().crossVectors(r0, t);
+    const bank = clamp(k * 11.6, -0.4, 0.4), cb = cos(bank), sb = sin(bank);
+    F.push({
+      p: p.clone(), t,
+      r: r0.clone().multiplyScalar(cb).addScaledVector(u0, -sb),
+      u: u0.clone().multiplyScalar(cb).addScaledVector(r0, sb),
+      yaw, pitch, h: half,
+      rl: seg.rails.includes('L') ? 1 : 0, rr: seg.rails.includes('R') ? 1 : 0,
+    });
+  };
+  put(SEGS[0], 0);
+  for (const seg of SEGS) {
+    const base = F.length - 1, pitch0 = pitch, half0 = half, turn = rad(seg.turn), pitch1 = rad(seg.pitch);
+    if (seg.cp) cps.push(base + seg.cp);
+    if (seg.hammer) hammers.push({ i: base + seg.hammer, period: seg.period });
+    if (seg.ring) ringAt = base + seg.ring;
+    if (seg.gap) { gap0 = base; gap1 = base + seg.len; }
+    for (let j = 1; j <= seg.len; j++) {
+      const q = j / seg.len, k = turn / seg.len * (1 - cos(2 * PI * q));
+      p.addScaledVector(F[F.length - 1].t, 1);
+      yaw += k;
+      pitch = lerp(pitch0, pitch1, smooth(q));
+      half = lerp(half0, seg.half, smooth(q));
+      put(seg, k);
+    }
+  }
+  // soften rail starts and ends so they ramp up instead of being a wall
+  for (const key of ['rl', 'rr']) {
+    const raw = F.map(f => f[key]);
+    F.forEach((f, i) => {
+      let s = 0;
+      for (let j = -5; j <= 5; j++) s += raw[clamp(i + j, 0, raw.length - 1)];
+      f[key] = 1.3 * smooth(s / 11);
+    });
+  }
+}
+const N = F.length;
+const lowY = F.reduce((m, f) => min(m, f.p.y), 1e9);
+const CLOUD_Y = lowY - 44;      // cloud peaks reach about 30 above this
+
+/* ---------- sky, shared by the dome, cloud haze and marble ---------- */
+const SUN_YAW = rad(20), SUN_EL = rad(8);
+const SUN = V(sin(SUN_YAW) * cos(SUN_EL), sin(SUN_EL), -cos(SUN_YAW) * cos(SUN_EL));
+const g3 = a => `vec3(${a.map(x => x.toFixed(5)).join(',')})`;
+const col = hex => g3(new THREE.Color(hex).toArray());
+const NOISE = `
+float h21(vec2 p){p=fract(p*vec2(.12334,.45621));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}`;
+const SKY = `
+const vec3 SUN=${g3(SUN.toArray())};
+vec3 sky(vec3 d){
+  float y=max(d.y,0.),s=max(dot(d,SUN),0.);
+  vec3 c=mix(${col('#f99a5c')},${col('#fbc685')},smoothstep(0.,.11,y));
+  c=mix(c,${col('#e9d9b0')},smoothstep(.07,.21,y));
+  c=mix(c,${col('#6fa6b0')},smoothstep(.17,.42,y));
+  c=mix(c,${col('#245a78')},smoothstep(.38,.9,y));
+  c+=${col('#ff9440')}*(pow(s,7.)*.16+pow(s,70.)*.4);
+  return mix(c,vec3(1.,.93,.74),smoothstep(.99885,.99915,s));
+}`;
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: `varying vec3 vD;void main(){vD=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader: `varying vec3 vD;${NOISE}${SKY}
+  void main(){
+    vec3 d=normalize(vD),c=sky(d);
+    if(d.y>.02){                                   // thin high streaks
+      vec2 q=d.xz/(d.y+.12);q=vec2(q.x*.9+q.y*.25,q.y*2.6);
+      float n=vn(q*1.4)*.6+vn(q*3.7+7.)*.28+vn(q*8.+3.)*.12;
+      c=mix(c,${col('#ffe0b4')},smoothstep(.52,.85,n)*.55*smoothstep(.02,.16,d.y));
+    }
+    gl_FragColor=vec4(c,1.);
+    #include <colorspace_fragment>
+  }`,
+});
+const dome = new THREE.Mesh(new THREE.SphereGeometry(2000, 32, 24), skyMat);
+dome.frustumCulled = false; dome.renderOrder = -10;
+scene.add(dome);
+{
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 24), skyMat));
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(envScene, 0.02).texture;
+  scene.environmentIntensity = 0.75;
+  pm.dispose();
+}
+
+/* ---------- cloud sea ---------- */
+const CELL = 12;
+const cloudU = { uC: { value: V() }, uT: { value: 0 } };
+const cloudGeo = new THREE.PlaneGeometry(2400, 2400, 200, 200).rotateX(-PI / 2);
+const clouds = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({
+  uniforms: cloudU, fog: false,
+  vertexShader: `uniform vec3 uC;uniform float uT;varying vec3 vW;varying vec2 vQ;${NOISE}
+  void main(){
+    vec3 w=position+uC;vQ=w.xz+vec2(uT*2.,uT*1.2);
+    w.y+=20.*abs(2.*vn(vQ*.009)-1.)+10.*abs(2.*vn(mat2(.8,.6,-.6,.8)*vQ*.021)-1.);
+    vW=w;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);
+  }`,
+  fragmentShader: `varying vec3 vW;varying vec2 vQ;${NOISE}${SKY}
+  float H(vec2 q,float fine){
+    vec2 r=mat2(.8,.6,-.6,.8)*q;
+    float h=20.*abs(2.*vn(q*.009)-1.)+10.*abs(2.*vn(r*.021)-1.);
+    if(fine>.01)h+=fine*(5.*abs(2.*vn(q*.055+9.)-1.)+2.2*abs(2.*vn(r*.13)-1.));
+    return h;
+  }
+  void main(){
+    vec3 v=vW-cameraPosition;float D=length(v);v/=D;
+    float fine=1.-smoothstep(150.,600.,D),e=1.2+D*.008;
+    float h=H(vQ,fine);
+    vec3 n=normalize(vec3(h-H(vQ+vec2(e,0.),fine),e,h-H(vQ+vec2(0.,e),fine)));
+    float l=clamp(dot(n,normalize(SUN+vec3(0.,.35,0.)))*.62+.42,0.,1.);
+    float t=clamp(h/30.,0.,1.);
+    vec3 c=mix(${col('#6f959c')},${col('#eeb088')},smoothstep(.12,.62,l*.72+t*.35));
+    c=mix(c,${col('#ffefcf')},smoothstep(.62,1.05,l*.8+t*.4));
+    c=mix(c,sky(v),smoothstep(120.,1080.,D));
+    gl_FragColor=vec4(c,1.);
+    #include <colorspace_fragment>
+  }`,
+}));
+clouds.frustumCulled = false;
+scene.add(clouds);
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const puffTex = canvasTex(256, 128, (g) => {
+  const blob = (x, y, r, rgb, a) => {
+    const q = g.createRadialGradient(x, y, 0, x, y, r);
+    q.addColorStop(0, `rgba(${rgb},${a})`); q.addColorStop(.55, `rgba(${rgb},${a * .6})`); q.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = q; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  };
+  const b = [];
+  for (let i = 0; i < 26; i++) {
+    const x = 48 + rnd() * 160, k = 1 - abs(x - 128) / 110, r = 16 + 24 * k * (.6 + rnd() * .4);
+    b.push([x, clamp(88 - rnd() * 46 * k, r + 1, 127 - r), r]);
+  }
+  b.forEach(q => blob(q[0], q[1], q[2], '226,172,140', .5));
+  b.forEach(q => blob(q[0], max(q[1] - 5, q[2] * .8), q[2] * .8, '255,232,200', .5));
+});
+const drift = [];
+{
+  const near = new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: .8, toneMapped: false });
+  for (let i = 0; i < 44; i++) {
+    const f = F[floor(i / 44 * (N - 1))], s = new THREE.Sprite(near), side = i % 2 ? 1 : -1;
+    const w = 45 + rnd() * 60;
+    s.scale.set(w, w * .5, 1);
+    s.position.copy(f.p).addScaledVector(f.r, side * (45 + rnd() * 130));
+    s.position.y = lerp(CLOUD_Y + 32, max(CLOUD_Y + 34, f.p.y - 24), rnd());
+    drift.push(s); scene.add(s);
+  }
+  const far = new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: .8, fog: false, color: '#ffd2a0', toneMapped: false });
+  for (let i = 0; i < 9; i++) {            // big banks sitting on the horizon
+    const a = SUN_YAW + (i - 4) * .36 + (i === 4 ? .2 : 0), s = new THREE.Sprite(far), w = 420 + rnd() * 260;
+    s.scale.set(w, w * .32, 1);
+    s.userData.off = V(sin(a) * 1050, 0, -cos(a) * 1050);
+    s.userData.y = CLOUD_Y + 60 + rnd() * 20;
+    drift.push(s); scene.add(s);
+  }
+}
+
+/* ---------- lights ---------- */
+scene.add(new THREE.HemisphereLight('#cfe6e6', '#e59a68', 0.9));
+const sunLight = new THREE.DirectionalLight('#ffcf98', 2.5);
+const LDIR = V(sin(rad(48)) * cos(rad(54)), sin(rad(54)), -cos(rad(48)) * cos(rad(54)));
+const LX = V().crossVectors(V(0, 1, 0), LDIR).normalize(), LY = V().crossVectors(LDIR, LX);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.bias = -0.0008; sunLight.shadow.normalBias = 0.05;
+Object.assign(sunLight.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 10, far: 170 });
+sunLight.shadow.camera.updateProjectionMatrix();
+scene.add(sunLight, sunLight.target);
+
+/* ---------- track meshes ---------- */
+const std = (color, roughness = .7, metalness = 0, more = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
+const deckTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#ead4ae'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = ['#ecd8b5', '#e4cba2', '#eed9b2', '#e6cfa9'][i]; g.fillRect(0, i * h / 4, w, h / 4);
+    g.fillStyle = '#b8966c'; g.fillRect(0, i * h / 4, w, 4);
+  }
+  for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(120,80,45,${rnd() * .07})`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 26, 1.5); }
+  g.fillStyle = '#bd4a2e'; g.fillRect(0, 0, w * .05, h); g.fillRect(w * .95, 0, w * .05, h);
+  g.fillStyle = '#2f6f74'; g.fillRect(w * .49, h * .08, w * .02, h * .34);
+});
+deckTex.wrapT = THREE.RepeatWrapping;
+deckTex.anisotropy = min(8, renderer.capabilities.getMaxAnisotropy());
+const M = {
+  deck: std('#ffffff', .62, 0, { map: deckTex }),
+  body: std('#2c5159', .75), red: std('#c24a2c', .5), dark: std('#25424a', .55, .3),
+  cream: std('#f6e3c0', .6), gold: std('#f0b04c', .24, 1), steel: std('#7d8f92', .38, .8),
+  warn: std('#d9902f', .7, 0, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  line: std('#2f7f7c', .7, 0, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+};
+// Sweeps a 2D outline (left to right over the top, then clockwise) along the track.
+function sweep(i0, i1, outline, mat, closed = false) {
+  const pos = [], nor = [], uv = [], idx = [], v = V(), n = V();
+  const count = outline(F[i0]).length, edges = closed === true ? count : count - 1;
+  const point = (f, q) => v.copy(f.p).addScaledVector(f.r, q[0]).addScaledVector(f.u, q[1]);
+  for (let e = 0; e < edges; e++) {
+    const base = pos.length / 3;
+    for (let i = i0; i <= i1; i++) {
+      const f = F[i], o = outline(f), a = o[e], b = o[(e + 1) % count];
+      n.set(0, 0, 0).addScaledVector(f.r, a[1] - b[1]).addScaledVector(f.u, b[0] - a[0]).normalize();
+      point(f, a); pos.push(v.x, v.y, v.z);
+      point(f, b); pos.push(v.x, v.y, v.z);
+      nor.push(n.x, n.y, n.z, n.x, n.y, n.z);
+      uv.push(0, i / 10, 1, i / 10);
+      if (i < i1) { const k = base + (i - i0) * 2; idx.push(k, k + 1, k + 3, k, k + 3, k + 2); }
+    }
+  }
+  if (closed) for (const end of [0, 1]) {
+    const f = F[end ? i1 : i0], base = pos.length / 3, s = end ? 1 : -1;
+    for (const q of outline(f)) { point(f, q); pos.push(v.x, v.y, v.z); nor.push(f.t.x * s, f.t.y * s, f.t.z * s); uv.push(0, 0); }
+    for (let k = 1; k < count - 1; k++) end ? idx.push(base, base + k, base + k + 1) : idx.push(base, base + k + 1, base + k);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; scene.add(m); return m;
+}
+const band = (i, len, mat) => sweep(i, i + len, f => [[-f.h * .9, .015], [f.h * .9, .015]], mat);
+for (const [a, b] of [[0, gap0], [gap1, N - 1]]) {
+  sweep(a, b, f => [[-f.h, 0], [f.h, 0]], M.deck);
+  sweep(a, b, f => [[f.h, 0], [f.h, -.7], [f.h * .45, -2], [-f.h * .45, -2], [-f.h, -.7], [-f.h, 0]], M.body, 'caps only');
+  for (const [key, s] of [['rl', -1], ['rr', 1]]) {
+    let from = -1;
+    for (let i = a; i <= b + 1; i++) {
+      const on = i <= b && F[i][key] > .02;
+      if (on && from < 0) from = i;
+      if (!on && from >= 0) {
+        if (i - 1 > from) sweep(from, i - 1, f => {
+          const x0 = s > 0 ? f.h : -f.h - .5;
+          return [[x0, f[key]], [x0 + .5, f[key]], [x0 + .5, -.7], [x0, -.7]];
+        }, M.red, true);
+        from = -1;
+      }
+    }
+  }
+}
+function frameGroup(f) {
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = true;
+  g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.r, f.u, f.t.clone().negate()));
+  g.position.copy(f.p); scene.add(g); return g;
+}
+function add(parent, geo, mat, x = 0, y = 0, z = 0, shadow = true) {
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
+  m.castShadow = shadow; m.receiveShadow = true; parent.add(m); return m;
+}
+const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
+
+/* ---------- moving platform ---------- */
+const plat = { f: F[(gap0 + gap1) / 2], hw: 4.6, hl: (gap1 - gap0) / 2 - .35, amp: 7, w: 2 * PI / 6, x: 0, v: 0 };
+{
+  const base = frameGroup(plat.f);
+  plat.mesh = new THREE.Group(); base.add(plat.mesh);
+  add(plat.mesh, box(plat.hw * 2, 1.18, plat.hl * 2), M.red, 0, -.61, 0, false);
+  add(plat.mesh, new THREE.PlaneGeometry(plat.hw * 2 - .7, plat.hl * 2 - .7).rotateX(-PI / 2), M.cream, 0, .005, 0, false);
+  for (const z of [-6, 0, 6]) for (const s of [-1, 1]) {      // arrows show which way it slides
+    const shape = new THREE.Shape([new THREE.Vector2(0, 1), new THREE.Vector2(0, -1), new THREE.Vector2(s * 1.3, 0)]);
+    add(plat.mesh, new THREE.ShapeGeometry(shape).rotateX(-PI / 2), M.line, s * 1.5, .02, z, false);
+  }
+  for (const z of [-7, 7]) add(base, box(2 * (plat.amp + plat.hw), .5, .7), M.dark, 0, -1.6, z, false);
+  band(gap0 - 3, 2, M.warn);
+}
+
+/* ---------- hammers ---------- */
+const HL = 11, HH = 12.8, HA = rad(65), HEAD = V(2.1, 1.5, 1.5);
+hammers.forEach((h, n) => {
+  h.f = F[h.i]; h.w = 2 * PI / h.period; h.phase = n * 1.3;
+  h.o = V(); h.X = V(); h.Y = V(); h.vel = V();
+  const g = frameGroup(h.f), lx = h.f.h + 1.1;
+  for (const z of [-3.1, 3.1]) {
+    for (const s of [-1, 1]) {
+      add(g, box(.8, HH + 2.6, .8), M.dark, s * lx, HH / 2 - .5, z);
+      add(g, box(1.5, .7, 1.1), M.dark, s * (lx - .4), -1.2, z, false);
+      add(g, box(.86, 1, .86), M.gold, s * lx, 2.4, z, false);
+    }
+    add(g, box(lx * 2 + .8, .9, .9), M.dark, 0, HH + .5, z);
+  }
+  add(g, new THREE.CylinderGeometry(.32, .32, 6.6, 12).rotateX(PI / 2), M.steel, 0, HH, 0);
+  h.arm = new THREE.Group(); h.arm.position.y = HH; g.add(h.arm);
+  add(h.arm, box(.5, HL - 1, .5), M.steel, 0, -(HL - 1) / 2, 0);
+  add(h.arm, new THREE.CylinderGeometry(.75, .75, 1.3, 16).rotateX(PI / 2), M.dark, 0, 0, 0);
+  add(h.arm, new THREE.CylinderGeometry(1.5, 1.5, 3.5, 24).rotateZ(PI / 2), M.red, 0, -HL, 0);
+  for (const s of [-1, 1]) {
+    add(h.arm, new THREE.CylinderGeometry(1.56, 1.56, .5, 24).rotateZ(PI / 2), M.steel, s * 1.85, -HL, 0);
+    add(h.arm, new THREE.CylinderGeometry(1.54, 1.54, .28, 24).rotateZ(PI / 2), M.cream, s * 1.05, -HL, 0, false);
+  }
+  band(h.i - 3, 1, M.warn); band(h.i + 2, 1, M.warn);
+});
+const hammerAngle = (h, t) => HA * sin(h.w * t + h.phase);
+
+/* ---------- checkpoints and ring ---------- */
+const flagGeo = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, .8), new THREE.Vector2(0, -.8), new THREE.Vector2(2.2, 0)]));
+const flagOff = std('#f6e3c0', .8, 0, { side: THREE.DoubleSide }), flagOn = std('#1f9a8c', .8, 0, { side: THREE.DoubleSide, emissive: '#0b4a42' });
+const gates = cps.map((i, n) => {
+  if (!n) return null;
+  const f = F[i], g = frameGroup(f), flags = [];
+  for (const s of [-1, 1]) {
+    const x = s * (f.h + .95);
+    add(g, new THREE.CylinderGeometry(.14, .18, 6.8, 10), M.cream, x, 2.4, 0);
+    add(g, box(1.2, .4, .5), M.dark, s * (f.h + .5), -.8, 0, false);
+    const fl = add(g, flagGeo, flagOff, x, 1.6, 0);
+    fl.userData.side = s; flags.push(fl);
+  }
+  band(i, 1, M.line);
+  return { flags, on: false, up: 0 };
+});
+const RING_R = 9, ringC = F[ringAt].p.clone().addScaledVector(F[ringAt].u, 5);
+const ringG = frameGroup(F[ringAt]);
+add(ringG, new THREE.TorusGeometry(RING_R, .75, 20, 80), M.gold, 0, 5, 0);
+add(ringG, new THREE.TorusGeometry(RING_R - .72, .16, 10, 80), std('#fff1d0', .5, 0, { emissive: '#ffb65c', emissiveIntensity: .8 }), 0, 5, 0, false);
+const ringStuds = new THREE.Group(); ringStuds.position.y = 5; ringG.add(ringStuds);
+for (let i = 0; i < 12; i++) {
+  const a = i / 12 * 2 * PI, m = add(ringStuds, box(.7, 1.9, 1.9), M.red, cos(a) * RING_R, sin(a) * RING_R, 0, false);
+  m.rotation.z = a + PI / 2;
+}
+
+/* ---------- glass marble: a tiny ray march through the swirl inside ---------- */
+const marbleU = { uRot: { value: new THREE.Matrix3() }, uC: { value: V() } };
+const marble = new THREE.Mesh(new THREE.SphereGeometry(R, 48, 32), new THREE.ShaderMaterial({
+  uniforms: marbleU, fog: false,
+  vertexShader: `varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+  fragmentShader: `uniform mat3 uRot;uniform vec3 uC;varying vec3 vW;${SKY}
+  vec3 env(vec3 d){return mix(sky(d),${col('#a87f55')},smoothstep(.03,-.3,d.y));}
+  void main(){
+    vec3 n=normalize(vW-uC),v=normalize(vW-cameraPosition);
+    vec3 t=refract(v,n,1./1.45);
+    float len=max(-2.*dot(n,t),0.);
+    vec3 ex=normalize(n+t*len),od=refract(t,-ex,1.45);
+    if(dot(od,od)<.01)od=reflect(t,-ex);
+    vec3 p=uRot*n,q=uRot*t,c=vec3(0.);
+    float a=0.,st=len/22.;
+    for(int i=0;i<22;i++){
+      vec3 x=p+q*(float(i)+.5)*st;
+      float r=length(x.xz),g=atan(x.z,x.x)+x.y*2.4;
+      float dist=r*abs(sin(g*1.5))*.67;
+      float k=smoothstep(.12,.03,dist)*smoothstep(.86,.72,length(x));
+      vec3 s=mix(${col(SKIN.a)},${col(SKIN.b)},smoothstep(-.25,.25,cos(g)));
+      s=mix(s,${col(SKIN.c)},smoothstep(.16,.05,r)+.55*smoothstep(.6,.72,r));
+      k=1.-exp(-k*st*22.);
+      c+=(1.-a)*k*s*(.75+.25*r);a+=(1.-a)*k;
+    }
+    vec3 back=env(od)*${col(SKIN.tint)};
+    back*=mix(.55,1.,smoothstep(0.,1.3,len));
+    c=c*1.05+back*(1.-a);
+    c+=vec3(1.,.72,.38)*pow(max(dot(ex,-normalize(SUN+vec3(0.,.5,0.))),0.),5.)*.3;   // light pooling in the glass
+    vec3 rf=reflect(v,n);
+    float fr=.045+.955*pow(1.-max(dot(-v,n),0.),5.);
+    c=mix(c,env(rf),fr*.85);
+    c+=vec3(1.,.93,.8)*(pow(max(dot(rf,${g3(LDIR.toArray())}),0.),260.)*1.6+pow(max(dot(rf,SUN),0.),120.)*.5);
+    c*=mix(.55,1.,smoothstep(-1.,-.45,n.y));
+    gl_FragColor=vec4(c,1.);
+    #include <colorspace_fragment>
+  }`,
+}));
+marble.castShadow = true; scene.add(marble);
+
+/* ---------- landing / impact dust ---------- */
+const dust = Array.from({ length: 14 }, () => {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, toneMapped: false }));
+  s.visible = false; s.userData = { v: V(), life: 0 }; scene.add(s); return s;
+});
+let dustI = 0;
+function puff(at, amount, up) {
+  for (let i = 0; i < amount; i++) {
+    const s = dust[dustI++ % dust.length], a = i / amount * 2 * PI;
+    s.position.copy(at).addScaledVector(up, -R * .8);
+    s.userData.v.copy(vel).multiplyScalar(.35).add(V(cos(a) * 5, 1.5, sin(a) * 5));
+    s.userData.life = 1; s.visible = true;
+  }
+}
+
+/* ---------- input ---------- */
+const keys = new Set();
+const MOVE = { KeyW: 1, ArrowUp: 1, KeyS: 1, ArrowDown: 1, KeyA: 1, ArrowLeft: 1, KeyD: 1, ArrowRight: 1 };
+const held = (...c) => c.some(k => keys.has(k)) ? 1 : 0;
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (MOVE[e.code] || e.code === 'Space') { if (e.target.tagName !== 'BUTTON' || e.code !== 'Space') e.preventDefault(); }
+  if (MOVE[e.code]) { keys.add(e.code); $('intro').hidden = true; }
+  if (e.repeat) return;
+  if (e.code === 'KeyR' && state === 'play') startFall();
+  if (e.code === 'Enter' && state === 'win') { e.preventDefault(); restart(); }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+$('again').addEventListener('click', () => { if (state === 'win') restart(); });
+
+/* ---------- simulation (fixed 120 Hz) ---------- */
+const DT = 1 / 120;
+const pos = V(), prev = V(), vel = V(), omega = V(), surf = V(), hitN = V(), gN = V(0, 1, 0), ZERO = V();
+const cur = { p: V(), t: V(), r: V(), u: V(), h: 5, rl: 0, rr: 0 };
+const spin = new THREE.Quaternion();
+let state = 'play', stateT = 0, simT = 0, idx = 0, kr = 0, cp = 0, steer = 0, airT = 1, onPlat = false, below = 0;
+const _a = V(), _b = V(), _o = V();
+
+function setFrame(k) {
+  const i = clamp(floor(k), 0, N - 2), q = clamp(k - i, 0, 1), a = F[i], b = F[i + 1];
+  for (const v of ['p', 't', 'r', 'u']) cur[v].lerpVectors(a[v], b[v], q);
+  cur.t.normalize(); cur.r.normalize(); cur.u.normalize();
+  for (const v of ['h', 'rl', 'rr']) cur[v] = lerp(a[v], b[v], q);
+}
+function locate() {
+  let best = 1e18, bi = idx;
+  for (let i = max(0, idx - 6); i <= min(N - 1, idx + 6); i++) {
+    const d = F[i].p.distanceToSquared(pos);
+    if (d < best) { best = d; bi = i; }
+  }
+  idx = bi;
+  const f = F[idx];
+  kr = idx + clamp(_a.subVectors(pos, f.p).dot(f.t), -1, 1);
+  setFrame(kr);
+  below = pos.y - cur.p.y;
+}
+// Sphere against an oriented box. Returns impact speed, or -1 when not touching.
+function hitBox(o, X, Y, Z, x0, x1, y0, y1, z0, z1, sv, bounce) {
+  _a.subVectors(pos, o);
+  const lx = _a.dot(X), ly = _a.dot(Y), lz = _a.dot(Z);
+  const dx = lx - clamp(lx, x0, x1), dy = ly - clamp(ly, y0, y1), dz = lz - clamp(lz, z0, z1);
+  const d2 = dx * dx + dy * dy + dz * dz;
+  if (d2 >= R * R) return -1;
+  let depth;
+  if (d2 > 1e-8) {
+    const d = sqrt(d2); depth = R - d;
+    hitN.set(0, 0, 0).addScaledVector(X, dx / d).addScaledVector(Y, dy / d).addScaledVector(Z, dz / d);
+  } else {
+    const up = y1 - ly, l = lx - x0, r = x1 - lx, m = min(up, l, r);
+    depth = R + m;
+    if (m === up) hitN.copy(Y); else hitN.copy(X).multiplyScalar(m === r ? 1 : -1);
+  }
+  pos.addScaledVector(hitN, depth);
+  const vn = _b.subVectors(vel, sv).dot(hitN);
+  if (vn < 0) vel.addScaledVector(hitN, -vn * (1 + (vn < -5 ? bounce : 0)));
+  return max(0, -vn);
+}
+function ground(impact, sv) {
+  if (impact < 0 || hitN.dot(cur.u) < .6) return;
+  if (impact > 9 && airT > .12) puff(pos, 6, hitN);
+  airT = 0; gN.copy(hitN); surf.copy(sv);
+}
+function trackBoxes(f, z0, z1) {
+  ground(hitBox(f.p, f.r, f.u, f.t, -f.h, f.h, -1.4, 0, z0, z1, ZERO, FEEL.bounce), ZERO);
+  if (f.rl > .03) hitBox(f.p, f.r, f.u, f.t, -f.h - .5, -f.h, -.7, f.rl, z0, z1, ZERO, .3);
+  if (f.rr > .03) hitBox(f.p, f.r, f.u, f.t, f.h, f.h + .5, -.7, f.rr, z0, z1, ZERO, .3);
+}
+function step() {
+  simT += DT; prev.copy(pos);
+  plat.x = plat.amp * sin(plat.w * simT); plat.v = plat.amp * plat.w * cos(plat.w * simT);
+  locate();
+  const playing = state === 'play';
+  const go = playing ? held('KeyW', 'ArrowUp') : 0, stop = playing ? held('KeyS', 'ArrowDown') : 0;
+  const want = playing ? held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft') : 0;
+  steer += (want - steer) * (1 - exp(-11 * DT));
+
+  const grounded = airT < .07;
+  airT += DT;
+  const vf = vel.dot(cur.t), vl = vel.dot(cur.r) - (grounded ? surf.dot(cur.r) : 0);
+  vel.y -= FEEL.gravity * DT;
+  if (grounded) {
+    let a = 0;
+    if (go) a += FEEL.thrust * clamp(1 - vf * abs(vf) / FEEL.topSpeed ** 2, 0, 1.4);
+    if (stop) a -= vf > 0 ? FEEL.brake : 10 * clamp(1 + vf / 9, 0, 1);
+    vel.addScaledVector(cur.t, a * DT);
+    vel.addScaledVector(cur.r, steer * (steer * vl < 0 ? FEEL.counterSteer : FEEL.steer) * DT);
+    // Very little drag: the weight comes from momentum. Sideways drift settles once you let go.
+    const settle = (onPlat ? 2.5 : .5) + (want ? 0 : .9);
+    vel.addScaledVector(cur.r, -vl * (1 - exp(-settle * DT)));
+    const sp = vel.length();
+    vel.multiplyScalar(max(0, 1 - (.05 + .0025 * sp) * DT));
+    if (state === 'win') vel.multiplyScalar(exp(-1.7 * DT));
+  } else {
+    vel.addScaledVector(cur.t, (go - stop) * FEEL.airThrust * DT);
+    vel.addScaledVector(cur.r, steer * FEEL.airSteer * DT);
+  }
+  pos.addScaledVector(vel, DT);
+
+  const before = kr;
+  locate();
+  onPlat = false;
+  if (kr > gap0 && kr < gap1) {
+    trackBoxes(F[gap0], -5, 0); trackBoxes(F[gap1], 0, 5);
+    const f = plat.f;
+    _o.copy(f.p).addScaledVector(f.r, plat.x);
+    const pv = plat.vel ||= V(); pv.copy(f.r).multiplyScalar(plat.v);
+    const im = hitBox(_o, f.r, f.u, f.t, -plat.hw, plat.hw, -1.2, 0, -plat.hl, plat.hl, pv, FEEL.bounce);
+    ground(im, pv);
+    onPlat = im >= 0;
+  } else if (idx === 0 && kr <= 0) trackBoxes(F[0], 0, 5);
+  else if (idx === N - 1 && kr >= N - 1) trackBoxes(F[N - 1], -5, 0);
+  else trackBoxes(cur, -5, 5);
+
+  for (const h of hammers) {
+    if (abs(idx - h.i) > 6) continue;
+    const a = hammerAngle(h, simT), av = HA * h.w * cos(h.w * simT + h.phase), f = h.f, sa = sin(a), ca = cos(a);
+    h.X.copy(f.r).multiplyScalar(ca).addScaledVector(f.u, sa);
+    h.Y.copy(f.r).multiplyScalar(-sa).addScaledVector(f.u, ca);
+    h.o.copy(f.p).addScaledVector(f.u, HH).addScaledVector(h.Y, -HL);
+    h.vel.copy(h.X).multiplyScalar(av * HL);
+    const im = hitBox(h.o, h.X, h.Y, f.t, -HEAD.x, HEAD.x, -HEAD.y, HEAD.y, -HEAD.z, HEAD.z, h.vel, .35);
+    if (im > 6) { vel.y += 4; puff(pos, 7, f.u); }
+  }
+
+  // spin follows the ground, and keeps going in the air
+  if (airT < .07) {
+    _b.subVectors(vel, surf);
+    _a.crossVectors(gN, _b).multiplyScalar(1 / R);
+    omega.lerp(_a, 1 - exp(-14 * DT));
+  }
+
+  if (state === 'play') {
+    const onTrack = airT < .1;
+    for (let n = cp + 1; n < cps.length; n++) if (onTrack && kr >= cps[n]) { cp = n; gates[n].on = true; }
+    if (before < ringAt && kr >= ringAt && pos.distanceTo(ringC) < RING_R) {
+      state = 'win'; stateT = 0; $('won').hidden = false;
+    } else if (below < -9) startFall();
+  } else if (state === 'fall' && (stateT += DT) > .22) respawn();
+}
+function startFall() { state = 'fall'; stateT = 0; $('fade').style.opacity = 1; }
+function respawn() {
+  idx = cps[cp];
+  const f = F[idx];
+  pos.copy(f.p).addScaledVector(f.u, R + .01); prev.copy(pos);
+  vel.set(0, 0, 0); omega.set(0, 0, 0); surf.set(0, 0, 0);
+  steer = 0; airT = 0; state = 'play';
+  locate(); snapCamera();
+  $('fade').style.opacity = 0;
+}
+function restart() {
+  cp = 0;
+  for (const g of gates) if (g) g.on = false;
+  $('won').hidden = true; $('again').blur();
+  respawn();
+}
+
+/* ---------- camera: follows the track's direction, never the marble's spin ---------- */
+const cam = { f: V(), yaw: 0, pitch: 0, fov: 62 }, shown = V(), dir = V(), look = V();
+const aheadFrame = () => F[clamp(idx + 9, 0, N - 1)];
+function snapCamera() { const a = aheadFrame(); cam.f.copy(pos); cam.yaw = a.yaw; cam.pitch = a.pitch; }
+function moveCamera(dt) {
+  const a = aheadFrame(), falling = below < -2.5 || state === 'fall';
+  const turn = (a.yaw - cam.yaw) * (1 - exp(-3.2 * dt));
+  cam.yaw += clamp(turn, -1.3 * dt, 1.3 * dt);
+  cam.pitch += (a.pitch - cam.pitch) * (1 - exp(-3 * dt));
+  const kx = 1 - exp(-(falling ? 1 : 10) * dt), ky = 1 - exp(-(falling ? .4 : 8) * dt);
+  cam.f.x += (shown.x - cam.f.x) * kx; cam.f.z += (shown.z - cam.f.z) * kx; cam.f.y += (shown.y - cam.f.y) * ky;
+  const cp_ = cos(cam.pitch);
+  dir.set(sin(cam.yaw) * cp_, sin(cam.pitch), -cos(cam.yaw) * cp_);
+  camera.position.copy(cam.f).addScaledVector(dir, -10); camera.position.y += 4.6;
+  look.copy(cam.f).addScaledVector(dir, 8); look.y += .9;
+  camera.lookAt(look);
+  const fov = 61 + 8 * clamp((vel.length() - 10) / 25, 0, 1);
+  cam.fov += (fov - cam.fov) * (1 - exp(-2 * dt));
+  if (abs(cam.fov - camera.fov) > .02) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
+}
+
+/* ---------- frame ---------- */
+const dq = new THREE.Quaternion(), m4 = new THREE.Matrix4(), axis = V(), head = V();
+function draw(dt, alpha) {
+  const t = simT - (1 - alpha) * DT;
+  shown.lerpVectors(prev, pos, alpha);
+  marble.position.copy(shown); marbleU.uC.value.copy(shown);
+  const w = omega.length();
+  if (w > .001) { spin.premultiply(dq.setFromAxisAngle(axis.copy(omega).divideScalar(w), w * dt)).normalize(); }
+  marbleU.uRot.value.setFromMatrix4(m4.makeRotationFromQuaternion(dq.copy(spin).invert()));
+
+  moveCamera(dt);
+  plat.mesh.position.x = plat.amp * sin(plat.w * t);
+  for (const h of hammers) {
+    const a = hammerAngle(h, t);
+    h.arm.rotation.z = a;
+    // never let a hammer swing through the lens after you have passed it
+    head.copy(h.f.p).addScaledVector(h.f.u, HH - HL * cos(a)).addScaledVector(h.f.r, HL * sin(a));
+    h.arm.visible = !(idx > h.i + 3 && head.distanceTo(camera.position) < 6);
+  }
+  for (const g of gates) if (g) {
+    g.up += ((g.on ? 1 : 0) - g.up) * (1 - exp(-7 * dt));
+    for (const f of g.flags) {
+      f.material = g.on ? flagOn : flagOff;
+      f.position.y = 1.6 + 3.3 * g.up;
+      f.rotation.y = (f.userData.side < 0 ? PI : 0) + sin(t * 3 + f.id) * .28;
+    }
+  }
+  ringStuds.rotation.z = t * .25;
+  for (const s of dust) if (s.visible) {
+    const u = s.userData; u.life -= dt * 2.2;
+    if (u.life <= 0) { s.visible = false; continue; }
+    s.position.addScaledVector(u.v, dt); u.v.multiplyScalar(exp(-3 * dt));
+    const k = 1.4 + (1 - u.life) * 3; s.scale.set(k * 1.6, k, 1); s.material.opacity = u.life * .55;
+  }
+  dome.position.copy(camera.position);
+  cloudU.uT.value = t;
+  cloudU.uC.value.set(floor(camera.position.x / CELL) * CELL, CLOUD_Y, floor(camera.position.z / CELL) * CELL);
+  for (const s of drift) if (s.userData.off) { s.position.copy(camera.position).add(s.userData.off); s.position.y = s.userData.y; }
+
+  // shadow box travels with the marble, snapped to shadow pixels so edges do not crawl
+  const T = sunLight.target.position.copy(shown).addScaledVector(dir, 16), px = 68 / 1024;
+  const x = T.dot(LX), y = T.dot(LY);
+  T.addScaledVector(LX, Math.round(x / px) * px - x).addScaledVector(LY, Math.round(y / px) * px - y);
+  sunLight.position.copy(T).addScaledVector(LDIR, 90);
+  renderer.render(scene, camera);
+}
+
+respawn();
+shown.copy(pos);
+moveCamera(0);
+renderer.compile(scene, camera);
+$('msg').textContent = 'Roll to the big ring. Fall, and you go back to your last checkpoint.';
+
+let last = performance.now(), acc = 0, frames = 0, ms = 0;
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), raw = (now - last) / 1000; last = now;
+  const dt = clamp(raw, 0, .1);
+  acc += dt;
+  while (acc >= DT) { step(); acc -= DT; }
+  draw(dt, acc / DT);
+  // slow laptop? quietly lower the resolution instead of dropping frames
+  if (raw < .15) { ms += raw * 1000; frames++; }
+  if (frames >= 70) {
+    if (ms / frames > 20.5 && resScale > .6) { resScale = max(.6, resScale * .85); renderer.setPixelRatio(resScale); }
+    frames = 0; ms = 0;
+  }
+});
+}
+</script>
+</body>
+</html>

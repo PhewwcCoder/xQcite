@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sky Marble</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2b5b84; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #fff7ec; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  .ui { position: fixed; z-index: 1; pointer-events: none; text-shadow: 0 1px 3px rgba(60, 25, 10, 0.6); }
+  #hud { left: 20px; top: 16px; }
+  #time { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #cp { font-size: 14px; opacity: 0.9; margin-top: 2px; }
+  #msg { left: 50%; top: 24%; transform: translate(-50%, -50%); font-size: 26px; white-space: nowrap; opacity: 0; transition: opacity 0.35s; }
+  #help { left: 20px; bottom: 14px; font-size: 13px; opacity: 0.9; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="hud" class="ui"><div id="time">0:00.0</div><div id="cp">Start</div></div>
+<div id="msg" class="ui"></div>
+<div id="help" class="ui">A/D or Left/Right steer &nbsp;·&nbsp; W or Up push &nbsp;·&nbsp; S or Down brake &nbsp;·&nbsp; R back to checkpoint (after finish: new run)</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const V3 = THREE.Vector3;
+const TAU = Math.PI * 2;
+const UP = new V3(0, 1, 0);
+const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+// ---------------- tuning ----------------
+const FIXED = 1 / 120;          // physics step (s)
+const R = 1.0;                  // marble radius
+const W = 6;                    // track width
+const T = 1.2;                  // track thickness
+const LIP = 0.7;                // side lip height
+const HX_EXT = 1.2;             // plank overlap at joints
+const GRAV = 30;
+const STEER = 16;
+const PUSH = 5;
+const BRAKE = 1.4;
+const AIR = 0.15;
+const MAX_SPEED = 22;
+const TRACK_GRIP = 0.15;        // rolling resistance (per second)
+const PLAT_GRIP = 10;           // platform carries the marble
+const FALL_DROP = 14;
+
+// ---------------- course (centre line of the track top surface) ----------------
+const P = [
+  [0, 70, 30], [0, 68.5, -40], [0, 66.5, -100], [16, 65, -128], [30, 63, -170],
+  [28, 60, -230], [10, 58, -262], [-6, 55, -288], [-12, 52, -340], [-12, 49.5, -366],
+  [-12, 47, -420], [-30, 44, -455], [-44, 41, -480], [-60, 37, -530], [-60, 30, -560]
+];
+const GAP_SEG = 8;                       // segment replaced by the moving platform
+const CHECKPOINTS = [2, 7, 10, 12];      // waypoint indices
+const HAMMERS = [
+  { seg: 4, period: 3.2, phase: 0 },
+  { seg: 12, period: 2.6, phase: 1.2 }
+];
+const HAMMER_L = 9, HAMMER_AMP = 0.95, HAMMER_PIVOT = 11.6;
+const PLAT_PERIOD = 9;
+const RING = { x: -60, y: 37.5, z: -560, r: 7 };
+
+// ---------------- renderer / scene ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.NeutralToneMapping;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xf3c08f, 150, 470);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1500);
+
+// sunset sky (warm, no purples)
+const SUN = new V3(-0.42, 0.36, -1).normalize();
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  fog: false,
+  uniforms: {
+    cTop: { value: new THREE.Color(0x2c5f8c) },
+    cMid: { value: new THREE.Color(0x8fb6cc) },
+    cHorizon: { value: new THREE.Color(0xffc58e) },
+    cSun: { value: new THREE.Color(0xfff0c8) },
+    sunDir: { value: SUN }
+  },
+  vertexShader: `
+    varying vec3 vDir;
+    void main() {
+      vDir = normalize(position);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform vec3 cTop; uniform vec3 cMid; uniform vec3 cHorizon; uniform vec3 cSun; uniform vec3 sunDir;
+    varying vec3 vDir;
+    void main() {
+      vec3 d = normalize(vDir);
+      float h = clamp(d.y, 0.0, 1.0);
+      vec3 c = mix(cHorizon, cMid, smoothstep(0.0, 0.18, h));
+      c = mix(c, cTop, smoothstep(0.18, 0.7, h));
+      float s = max(dot(d, normalize(sunDir)), 0.0);
+      c += cSun * (pow(s, 5.0) * 0.35 + pow(s, 120.0) * 1.2);
+      gl_FragColor = vec4(c, 1.0);
+      #include <colorspace_fragment>
+    }`
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(800, 32, 16), skyMat);
+sky.frustumCulled = false;
+sky.renderOrder = -1;
+scene.add(sky);
+
+// one-time environment map for glass/metal reflections
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(90, 32, 16), skyMat));
+  scene.environment = pmrem.fromScene(envScene, 0, 0.1, 200).texture;
+  scene.environmentIntensity = 0.7;
+  pmrem.dispose();
+}
+
+scene.add(new THREE.HemisphereLight(0xe4eef8, 0xb9765a, 0.9));
+const sun = new THREE.DirectionalLight(0xffd0a0, 2.2);
+sun.position.copy(SUN).multiplyScalar(100);
+scene.add(sun);
+
+// clouds below the track: one instanced mesh, one draw call
+{
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const CLUSTERS = 26, PER = 9;
+  const inst = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(1, 14, 10),
+    new THREE.MeshLambertMaterial({ color: 0xffe0c6 }),
+    CLUSTERS * PER
+  );
+  const m = new THREE.Matrix4(), p = new V3(), s = new V3(), q = new THREE.Quaternion();
+  let k = 0;
+  for (let c = 0; c < CLUSTERS; c++) {
+    const cx = -240 + rnd() * 420, cz = -660 + rnd() * 780, cy = -14 - rnd() * 42;
+    for (let j = 0; j < PER; j++) {
+      const r = 6 + rnd() * 8;
+      p.set(cx + (rnd() - 0.5) * 40, cy + (rnd() - 0.5) * 6, cz + (rnd() - 0.5) * 30);
+      s.set(r, r * 0.55, r);
+      m.compose(p, q, s);
+      inst.setMatrixAt(k++, m);
+    }
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  inst.frustumCulled = false;
+  scene.add(inst);
+}
+
+// ---------------- materials ----------------
+const trackMat = new THREE.MeshStandardMaterial({ color: 0xe9cfae, roughness: 0.7 });
+const lipMat = new THREE.MeshStandardMaterial({ color: 0xb06547, roughness: 0.65 });
+const platMat = new THREE.MeshStandardMaterial({ color: 0xf2a862, roughness: 0.55, emissive: 0x2a1204 });
+const armMat = new THREE.MeshStandardMaterial({ color: 0x35312f, roughness: 0.45, metalness: 0.5 });
+const brassMat = new THREE.MeshStandardMaterial({ color: 0xc98d3f, roughness: 0.35, metalness: 0.75 });
+const ringMat = new THREE.MeshStandardMaterial({ color: 0xffd27f, emissive: 0x5c3210, roughness: 0.35, metalness: 0.3 });
+const glassMat = new THREE.MeshPhysicalMaterial({
+  color: 0xaee6e4, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.5,
+  clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.5, depthWrite: false
+});
+const coreMat = new THREE.MeshStandardMaterial({ color: 0xff7b3f, emissive: 0x3a1408, roughness: 0.4 });
+const swirlMat = new THREE.MeshStandardMaterial({ color: 0xfff1d6, roughness: 0.3 });
+
+// ---------------- track geometry ----------------
+// Each segment gets a frame: ax = along track, ay = surface normal, az = across track.
+const segs = [];
+for (let i = 0; i < P.length - 1; i++) {
+  const a = new V3(...P[i]), b = new V3(...P[i + 1]);
+  const ax = b.clone().sub(a);
+  const len = ax.length();
+  ax.divideScalar(len);
+  const az = new V3().crossVectors(ax, UP).normalize();
+  const ay = new V3().crossVectors(az, ax).normalize();
+  const mid = a.clone().lerp(b, 0.5);
+  const dirH = new V3(ax.x, 0, ax.z).normalize();
+  segs.push({ i, a, b, len, ax, ay, az, mid, dirH });
+}
+const gseg = segs[GAP_SEG];
+
+// collision boxes: static ones are fixed; dynamic ones follow a scene object
+const boxes = [];
+const dynBoxes = [];
+const dynRoots = [];
+
+function boxMatrix(ax, ay, az, c) {
+  const m = new THREE.Matrix4().makeBasis(ax, ay, az);
+  m.setPosition(c);
+  return m;
+}
+function visualBox(parent, m, hx, hy, hz, mat) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2), mat);
+  mesh.position.setFromMatrixPosition(m);
+  mesh.quaternion.setFromRotationMatrix(m);
+  parent.add(mesh);
+  return mesh;
+}
+function addStaticBox(m, h, grip) {
+  boxes.push({ m, inv: m.clone().invert(), h, vel: new V3(), grip, hammer: false, cool: 0 });
+}
+function addDynBox(src, local, h, grip, hammer, root) {
+  const b = {
+    m: new THREE.Matrix4(), inv: new THREE.Matrix4(), h, vel: new V3(), grip, hammer,
+    cool: 0, src, local, center: new V3()
+  };
+  boxes.push(b);
+  dynBoxes.push(b);
+  if (root && !dynRoots.includes(root)) dynRoots.push(root);
+  return b;
+}
+const _c = new V3();
+function updateDyn(h) {
+  for (const r of dynRoots) r.updateMatrixWorld(true);
+  for (const b of dynBoxes) {
+    if (b.local) b.m.multiplyMatrices(b.src.matrixWorld, b.local);
+    else b.m.copy(b.src.matrixWorld);
+    b.inv.copy(b.m).invert();
+    _c.setFromMatrixPosition(b.m);
+    b.vel.subVectors(_c, b.center).divideScalar(h);
+    b.center.copy(_c);
+  }
+}
+
+// planks + lips
+const trackRoot = new THREE.Group();
+scene.add(trackRoot);
+for (const s of segs) {
+  if (s.i === GAP_SEG) continue;
+  const hx = s.len / 2 + HX_EXT, hy = T / 2, hz = W / 2;
+  const c = s.mid.clone().addScaledVector(s.ay, -T / 2);
+  const m = boxMatrix(s.ax, s.ay, s.az, c);
+  visualBox(trackRoot, m, hx, hy, hz, trackMat);
+  addStaticBox(m, new V3(hx, hy, hz), TRACK_GRIP);
+  for (const side of [-1, 1]) {
+    const lc = c.clone().addScaledVector(s.ay, T / 2 + LIP / 2).addScaledVector(s.az, side * (W / 2 + 0.25));
+    const lm = boxMatrix(s.ax, s.ay, s.az, lc);
+    visualBox(trackRoot, lm, hx, LIP / 2, 0.25, lipMat);
+    addStaticBox(lm, new V3(hx, LIP / 2, 0.25), 0);
+  }
+}
+
+// moving platform across the gap segment
+const PLAT_HX = 4, PLAT_HY = T / 2, PLAT_HZ = W / 2;
+const platform = new THREE.Group();
+scene.add(platform);
+platform.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(gseg.ax, gseg.ay, gseg.az));
+platform.add(new THREE.Mesh(new THREE.BoxGeometry(PLAT_HX * 2, PLAT_HY * 2, PLAT_HZ * 2), platMat));
+addDynBox(platform, null, new V3(PLAT_HX, PLAT_HY, PLAT_HZ), PLAT_GRIP, false, platform);
+for (const side of [-1, 1]) {
+  const off = new V3(0, PLAT_HY + LIP / 2, side * (PLAT_HZ + 0.25));
+  const lipMesh = new THREE.Mesh(new THREE.BoxGeometry(PLAT_HX * 2, LIP, 0.5), lipMat);
+  lipMesh.position.copy(off);
+  platform.add(lipMesh);
+  const local = new THREE.Matrix4().makeTranslation(off.x, off.y, off.z);
+  addDynBox(platform, local, new V3(PLAT_HX, LIP / 2, 0.25), 0, false, platform);
+}
+
+// swinging hammers (pendulums that swing across the track)
+const hammers = [];
+for (const hd of HAMMERS) {
+  const s = segs[hd.seg];
+  const f = s.dirH;
+  const xAxis = new V3().crossVectors(UP, f).normalize();
+  const pivot = new THREE.Group();
+  pivot.position.copy(s.mid).addScaledVector(UP, HAMMER_PIVOT);
+  pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, UP, f));
+  scene.add(pivot);
+
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 12), armMat);
+  pivot.add(knob);
+  const swing = new THREE.Group();
+  pivot.add(swing);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, HAMMER_L, 8), armMat);
+  arm.position.y = -HAMMER_L / 2;
+  swing.add(arm);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.8, 2.4), brassMat);
+  head.position.y = -HAMMER_L;
+  swing.add(head);
+  addDynBox(head, null, new V3(1.8, 0.9, 1.2), 0, true, pivot);
+  hammers.push({ swing, period: hd.period, phase: hd.phase });
+}
+
+// moving platform position as a function of sim time
+function setMoving(t) {
+  for (const hm of hammers) hm.swing.rotation.z = HAMMER_AMP * Math.sin(TAU * t / hm.period + hm.phase);
+  const k = 0.5 - 0.5 * Math.cos(TAU * t / PLAT_PERIOD);
+  platform.position.copy(gseg.a).addScaledVector(gseg.ax, 4 + k * (gseg.len - 8)).addScaledVector(gseg.ay, -T / 2);
+}
+
+// finish ring: vertical hoop, open at the bottom so the marble can pass under it
+const ring = new THREE.Mesh(new THREE.TorusGeometry(RING.r, 0.5, 14, 64, TAU - 0.8), ringMat);
+ring.position.set(RING.x, RING.y, RING.z);
+ring.rotation.z = -Math.PI / 2 + 0.4;
+scene.add(ring);
+
+// marble: glass shell + orange core with swirls
+const marble = new THREE.Group();
+scene.add(marble);
+marble.add(new THREE.Mesh(new THREE.SphereGeometry(R, 40, 28), glassMat));
+marble.add(new THREE.Mesh(new THREE.SphereGeometry(R * 0.55, 28, 20), coreMat));
+const swirlA = new THREE.Mesh(new THREE.TorusGeometry(R * 0.56, 0.07, 8, 48), swirlMat);
+swirlA.rotation.set(0.5, 0.3, 0);
+marble.add(swirlA);
+const swirlB = new THREE.Mesh(new THREE.TorusGeometry(R * 0.56, 0.07, 8, 48), swirlMat);
+swirlB.rotation.set(1.2, -0.4, 0.9);
+marble.add(swirlB);
+
+// ---------------- game state ----------------
+const pos = new V3(), vel = new V3(), prevPos = new V3();
+const heading = new V3(0, 0, -1);
+let cp = 0;              // current checkpoint (waypoint index), 0 = start
+let simT = 0;
+let won = false, started = false, runTime = 0;
+let snapCam = true;
+let acc = 0, lastNow = performance.now();
+
+const keys = { left: false, right: false, up: false, down: false };
+const keyMap = {
+  KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
+  KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down'
+};
+
+const msgEl = document.getElementById('msg');
+const timeEl = document.getElementById('time');
+const cpEl = document.getElementById('cp');
+let msgTimer = 0;
+function showMsg(text, ms = 1600) {
+  msgEl.textContent = text;
+  msgEl.style.opacity = 1;
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => { msgEl.style.opacity = 0; }, ms);
+}
+function fmt(t) {
+  const m = Math.floor(t / 60);
+  const s = (t - m * 60).toFixed(1).padStart(4, '0');
+  return `${m}:${s}`;
+}
+function cpLabel() {
+  return cp === 0 ? 'Start' : `Checkpoint ${CHECKPOINTS.indexOf(cp) + 1} of ${CHECKPOINTS.length}`;
+}
+
+function placeAt(idx) {
+  const p = P[idx];
+  pos.set(p[0], p[1] + R + 0.05, p[2]);
+  prevPos.copy(pos);
+  vel.set(0, 0, 0);
+}
+function respawn() {
+  placeAt(cp);
+  snapCam = true;
+}
+function fullRestart() {
+  cp = 0; won = false; started = false; runTime = 0;
+  placeAt(0);
+  snapCam = true;
+  msgEl.style.opacity = 0;
+}
+function finish() {
+  won = true;
+  prevPos.copy(pos);
+  showMsg(`Finished in ${fmt(runTime)}  ·  press R for a new run`, 1e8);
+}
+
+// ---------------- collision ----------------
+const _lp = new V3(), _n = new V3(), _rel = new V3();
+function collide(b, h) {
+  _lp.copy(pos).applyMatrix4(b.inv);
+  const hx = b.h.x, hy = b.h.y, hz = b.h.z;
+  const cx = cl(_lp.x, -hx, hx), cy = cl(_lp.y, -hy, hy), cz = cl(_lp.z, -hz, hz);
+  const dx = _lp.x - cx, dy = _lp.y - cy, dz = _lp.z - cz;
+  const d2 = dx * dx + dy * dy + dz * dz;
+  let nx, ny, nz, pen;
+  if (d2 > 1e-12) {
+    const d = Math.sqrt(d2);
+    if (d >= R) return;
+    pen = R - d;
+    nx = dx / d; ny = dy / d; nz = dz / d;
+  } else {
+    // centre inside the box: push out through the nearest face
+    const ex = hx - Math.abs(_lp.x), ey = hy - Math.abs(_lp.y), ez = hz - Math.abs(_lp.z);
+    if (ex <= ey && ex <= ez) { nx = _lp.x < 0 ? -1 : 1; ny = 0; nz = 0; pen = ex + R; }
+    else if (ey <= ez) { nx = 0; ny = _lp.y < 0 ? -1 : 1; nz = 0; pen = ey + R; }
+    else { nx = 0; ny = 0; nz = _lp.z < 0 ? -1 : 1; pen = ez + R; }
+  }
+  _n.set(nx, ny, nz).transformDirection(b.m);
+  pos.addScaledVector(_n, pen);
+
+  // bounce off / stop approaching motion relative to the box
+  _rel.subVectors(vel, b.vel);
+  const vn = _rel.dot(_n);
+  if (vn < 0) vel.addScaledVector(_n, -vn * (1 + (b.hammer ? 0.25 : 0.05)));
+
+  // hammer strike: fling the marble along the head's motion
+  if (b.hammer && b.cool <= 0) {
+    vel.addScaledVector(b.vel, 1.0);
+    vel.y += 3.5;
+    b.cool = 0.4;
+  }
+
+  // grip: keeps tangential speed in step with the surface (platform carries the marble)
+  if (b.grip > 0) {
+    _rel.subVectors(vel, b.vel);
+    const vnn = _rel.dot(_n);
+    _rel.addScaledVector(_n, -vnn);
+    _rel.multiplyScalar(Math.exp(-b.grip * h));
+    vel.copy(b.vel).addScaledVector(_n, vnn).add(_rel);
+  }
+}
+
+// ---------------- physics ----------------
+const _right = new V3();
+function physicsStep(h) {
+  const oz = pos.z;
+  simT += h;
+  setMoving(simT);
+  updateDyn(h);
+  for (const b of boxes) if (b.cool > 0) b.cool -= h;
+
+  // controls (relative to the smoothed track heading, so they match what the camera shows)
+  _right.crossVectors(heading, UP).normalize();
+  const steering = keys.left !== keys.right;
+  if (keys.left) vel.addScaledVector(_right, -STEER * h);
+  if (keys.right) vel.addScaledVector(_right, STEER * h);
+  if (!steering) {
+    const lat = vel.dot(_right);
+    vel.addScaledVector(_right, -lat * (1 - Math.exp(-2.5 * h)));
+  }
+  if (keys.up) vel.addScaledVector(heading, PUSH * h);
+  if (keys.down) vel.multiplyScalar(Math.exp(-BRAKE * h));
+
+  // gravity, air drag, speed cap
+  vel.y -= GRAV * h;
+  vel.multiplyScalar(Math.exp(-AIR * h));
+  const hsp = Math.hypot(vel.x, vel.z);
+  if (hsp > MAX_SPEED) { const k = MAX_SPEED / hsp; vel.x *= k; vel.z *= k; }
+
+  pos.addScaledVector(vel, h);
+  for (const b of boxes) collide(b, h);
+
+  // finish: crossing the ring plane inside the hole
+  if (oz > RING.z && pos.z <= RING.z) {
+    const dx = pos.x - RING.x, dy = pos.y - RING.y;
+    if (Math.hypot(dx, dy) < RING.r + 0.2) finish();
+  }
+}
+
+// ---------------- progress ----------------
+function checkProgress() {
+  for (const c of CHECKPOINTS) {
+    if (c <= cp) continue;
+    const p = P[c];
+    if (Math.hypot(pos.x - p[0], pos.z - p[2]) < 9 && Math.abs(pos.y - p[1]) < 6) {
+      cp = c;
+      showMsg(`${cpLabel()} reached`, 1400);
+    }
+  }
+}
+function fallCheck() {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < P.length; i++) {
+    const d = Math.hypot(pos.x - P[i][0], pos.z - P[i][2]);
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (pos.y < P[best][1] - FALL_DROP || pos.y < -40) {
+    respawn();
+    showMsg('Fell off, back to checkpoint', 1500);
+  }
+}
+
+// ---------------- camera (follows behind, heading eases toward the track) ----------------
+function nearestSegDir(p) {
+  let best = segs[0], bd = Infinity;
+  for (const s of segs) {
+    const ex = s.b.x - s.a.x, ez = s.b.z - s.a.z;
+    const L2 = ex * ex + ez * ez;
+    const t = cl(((p.x - s.a.x) * ex + (p.z - s.a.z) * ez) / L2, 0, 1);
+    const dx = s.a.x + ex * t - p.x, dz = s.a.z + ez * t - p.z;
+    const d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best.dirH;
+}
+const _camPos = new V3(), _desired = new V3(), _look = new V3(), _up4 = new V3(0, 4.2, 0);
+function updateCamera(dt, rp) {
+  const target = nearestSegDir(rp);
+  heading.lerp(target, 1 - Math.exp(-1.4 * dt));
+  heading.y = 0;
+  heading.normalize();
+  _desired.copy(rp).addScaledVector(heading, -11).add(_up4);
+  if (snapCam) { _camPos.copy(_desired); snapCam = false; }
+  else _camPos.lerp(_desired, 1 - Math.exp(-9 * dt));
+  camera.position.copy(_camPos);
+  _look.copy(rp).addScaledVector(heading, 5);
+  _look.y += 1.2;
+  camera.lookAt(_look);
+  sky.position.copy(camera.position);
+}
+
+// ---------------- input ----------------
+addEventListener('keydown', (e) => {
+  const k = keyMap[e.code];
+  if (k) {
+    keys[k] = true;
+    e.preventDefault();
+    if (!won) started = true;
+  }
+  if (e.code === 'KeyR' && !e.repeat) {
+    if (won) fullRestart();
+    else { respawn(); showMsg('Back to checkpoint', 1000); }
+  }
+});
+addEventListener('keyup', (e) => {
+  const k = keyMap[e.code];
+  if (k) keys[k] = false;
+});
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------------- init ----------------
+placeAt(0);
+setMoving(0);
+updateDyn(FIXED);
+for (const b of dynBoxes) b.vel.set(0, 0, 0);
+updateCamera(1, pos);
+
+// ---------------- main loop ----------------
+const _rp = new V3(), _tq = new THREE.Quaternion(), _axis = new V3(), _hv = new V3();
+let lastLabel = '';
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastNow) / 1000);
+  lastNow = now;
+
+  if (!won) {
+    if (started) runTime += dt;
+    acc += dt;
+    let n = 0;
+    while (acc >= FIXED && n < 8 && !won) {
+      prevPos.copy(pos);
+      physicsStep(FIXED);
+      acc -= FIXED;
+      n++;
+    }
+    if (n >= 8) acc = 0;
+    if (!won) { checkProgress(); fallCheck(); }
+  }
+
+  // smooth display between physics steps
+  const alpha = won ? 1 : acc / FIXED;
+  _rp.copy(prevPos).lerp(pos, alpha);
+  marble.position.copy(_rp);
+
+  // rolling spin from horizontal velocity (no slip)
+  _hv.set(vel.x, 0, vel.z);
+  const sp = _hv.length();
+  if (sp > 1e-3) {
+    _axis.crossVectors(UP, _hv).normalize();
+    _tq.setFromAxisAngle(_axis, (sp * dt) / R);
+    marble.quaternion.premultiply(_tq);
+  }
+
+  updateCamera(dt, _rp);
+
+  timeEl.textContent = fmt(runTime);
+  const label = cpLabel();
+  if (label !== lastLabel) { cpEl.textContent = label; lastLabel = label; }
+
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glass Marble: Sky Run</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f5c08f; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  canvas { display: block; }
+  .ui { position: fixed; pointer-events: none; color: #fff7ec; text-shadow: 0 1px 3px rgba(60, 30, 15, .45); }
+  #hint { left: 16px; bottom: 14px; font-size: 14px; background: rgba(60, 35, 25, .35); padding: 8px 12px; border-radius: 8px; }
+  #msg { top: 16%; left: 50%; transform: translateX(-50%); font-size: 18px; background: rgba(60, 35, 25, .45); padding: 9px 16px; border-radius: 10px; opacity: 0; transition: opacity .25s; white-space: nowrap; }
+  #win { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(55, 30, 20, .38); z-index: 5; }
+  #win .card { background: #fff5e6; color: #3b2a20; padding: 28px 38px; border-radius: 14px; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .2); }
+  #win h1 { margin: 0 0 8px; font-size: 28px; }
+  #win p { margin: 0; font-size: 16px; }
+  #win button { margin-top: 18px; font: inherit; font-size: 16px; padding: 10px 22px; border: 0; border-radius: 8px; background: #b9532a; color: #fff; cursor: pointer; }
+  #err { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; text-align: center; padding: 24px; background: #3b2a20; color: #fff5e6; font-size: 16px; z-index: 9; }
+</style>
+</head>
+<body>
+<div id="hint" class="ui">Left/Right or A/D: steer &middot; Up or W: push &middot; Down or S: brake</div>
+<div id="msg" class="ui"></div>
+<div id="win">
+  <div class="card">
+    <h1>You made it through the ring!</h1>
+    <p>The glass marble reached the end of the sky track.</p>
+    <button id="again">Play again</button>
+  </div>
+</div>
+<div id="err"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+const RAPIER_URL = 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.12.0/rapier.es.js';
+
+(async () => {
+  try {
+    const THREE = await import('three');
+    const RAPIER = await import(RAPIER_URL);
+    await RAPIER.init();
+    startGame(THREE, RAPIER);
+  } catch (e) {
+    const el = document.getElementById('err');
+    el.style.display = 'flex';
+    el.textContent = 'Could not start the game. It needs internet access to load Three.js and Rapier. (' + (e && e.message ? e.message : e) + ')';
+    console.error(e);
+  }
+})();
+
+function startGame(THREE, RAPIER) {
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  // ---------------- tuning ----------------
+  const SIM_DT = 1 / 120;
+  const GRAVITY = -18;
+  const TRACK_W = 5, TRACK_T = 0.8;
+  const MARBLE_R = 0.6, MARBLE_DENSITY = 9;
+  const STEP = 5, S_END = 1045;                 // sample spacing; track length (distance along -Z)
+  const RING_S = 1030, RING_R = 5.5, RING_TUBE = 0.4;
+  const HAMMERS = [
+    { s: 230, phase: 0.0, w: 1.9 },
+    { s: 610, phase: 2.2, w: 2.3 },
+  ];
+  const HAM_ARM = 7, HAM_AMP = 0.8, HAM_HALF = [0.8, 0.8, 2.0];
+  const PLAT = { s0: 390, s1: 420, amp: 3.6, w: 1.1 };
+  const CHECKPOINT_S = [0, 200, 360, 580];      // start, before hammer A, before platform, before hammer B
+  const FALL_Y = 10, FALL_X = 60;
+  const CRUISE = 24, TOP = 36, PUSH = 7, PUSH_BOOST = 6, STEER = 14, BRAKE = 14;
+  const HOLE_R = RING_R - RING_TUBE - MARBLE_R;
+
+  // ---------------- input ----------------
+  const keys = { left: false, right: false, up: false, down: false };
+  const KEYMAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down' };
+  addEventListener('keydown', e => { const k = KEYMAP[e.code]; if (k) { keys[k] = true; e.preventDefault(); } });
+  addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
+  addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+  // ---------------- track path (runs along -Z) ----------------
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const rawY = s => 6 * Math.sin(s * 0.011 + 0.4) + 2 * Math.sin(s * 0.047);
+  function pathPoint(s) {
+    const r = smooth(10, 60, s);                // flat start pad
+    const x = r * (9 * Math.sin(s * 0.009) + 3.5 * Math.sin(s * 0.031 + 1.3));
+    const y = 36 + r * (rawY(s) - rawY(0));
+    return new THREE.Vector3(x, y, -s);
+  }
+  const N = S_END / STEP + 1;
+  const PTS = [], TANS = [];
+  for (let i = 0; i < N; i++) PTS.push(pathPoint(i * STEP));
+  for (let i = 0; i < N; i++) {
+    const a = PTS[Math.max(0, i - 1)], b = PTS[Math.min(N - 1, i + 1)];
+    TANS.push(b.clone().sub(a).normalize());
+  }
+  function pointAt(s) {
+    const f = clamp(s / STEP, 0, N - 1.001), i = Math.floor(f), t = f - i;
+    return PTS[i].clone().lerp(PTS[i + 1], t);
+  }
+  function tanAt(s) {
+    const f = clamp(s / STEP, 0, N - 1.001), i = Math.floor(f), t = f - i;
+    return TANS[i].clone().lerp(TANS[i + 1], t).normalize();
+  }
+
+  // ---------------- renderer, sky, lights ----------------
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0xf5c08f, 170, 560);
+  const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 1500);
+
+  const SUN = new THREE.Vector3(-0.5, 0.24, -0.84).normalize();
+  const skyGeo = new THREE.SphereGeometry(900, 32, 16);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: {
+      uSun: { value: SUN },
+      uHor: { value: new THREE.Vector3(1.0, 0.78, 0.5) },
+      uOrange: { value: new THREE.Vector3(1.0, 0.64, 0.4) },
+      uPale: { value: new THREE.Vector3(0.78, 0.82, 0.86) },
+      uBlue: { value: new THREE.Vector3(0.3, 0.5, 0.74) },
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 uSun, uHor, uOrange, uPale, uBlue;
+      varying vec3 vDir;
+      void main() {
+        float h = vDir.y;
+        vec3 col = mix(uHor, uOrange, smoothstep(-0.02, 0.06, h));
+        col = mix(col, uPale, smoothstep(0.06, 0.3, h));
+        col = mix(col, uBlue, smoothstep(0.3, 0.75, h));
+        float sd = max(dot(normalize(vDir), normalize(uSun)), 0.0);
+        col += vec3(1.0, 0.72, 0.4) * (pow(sd, 6.0) * 0.3 + pow(sd, 120.0) * 0.9);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const sky = new THREE.Mesh(skyGeo, skyMat);
+  sky.frustumCulled = false;
+  scene.add(sky);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+  scene.environment = pmrem.fromScene(envScene, 0, 0.1, 1000).texture;
+
+  scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x8a5a48, 1.0));
+  const sunLight = new THREE.DirectionalLight(0xffd0a0, 2.4);
+  sunLight.position.copy(SUN).multiplyScalar(100);
+  scene.add(sunLight);
+
+  // Clouds under the track: one instanced mesh of puffs (single draw call)
+  {
+    const puffs = [];
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    for (let c = 0; c < 240; c++) {
+      const cx = rnd(-120, 120), cz = rnd(-1150, 80);
+      const cy = Math.random() < 0.15 ? rnd(40, 70) : rnd(-6, 20);
+      const n = 6 + Math.floor(Math.random() * 4);
+      for (let j = 0; j < n; j++) {
+        puffs.push({ x: cx + rnd(-7, 7), y: cy + rnd(-1.5, 1.5), z: cz + rnd(-4, 4), r: rnd(2.5, 5), h: rnd(1.5, 3) });
+      }
+    }
+    const mat = new THREE.MeshLambertMaterial({ color: 0xfff1e4, emissive: 0x4a3328, emissiveIntensity: 0.35 });
+    const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), mat, puffs.length);
+    const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion();
+    puffs.forEach((p, i) => {
+      m4.compose(new THREE.Vector3(p.x, p.y, p.z), q0, new THREE.Vector3(p.r, p.h, p.r));
+      mesh.setMatrixAt(i, m4);
+    });
+    scene.add(mesh);
+  }
+
+  // ---------------- physics world + track ----------------
+  const world = new RAPIER.World({ x: 0, y: GRAVITY, z: 0 });
+  const UP = new THREE.Vector3(0, 1, 0);
+  const Z_AXIS = new THREE.Vector3(0, 0, 1);
+  const trackMat = new THREE.MeshStandardMaterial({ color: 0x8c6e5e, roughness: 0.7, metalness: 0.02 });
+  const platMat = new THREE.MeshStandardMaterial({ color: 0xc9a27a, roughness: 0.6, metalness: 0.05 });
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+  function frameQuat(fwd) {
+    const f = fwd.clone().normalize();
+    const u = UP.clone().addScaledVector(f, -UP.dot(f)).normalize();
+    const r = u.clone().cross(f);
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(r, u, f));
+  }
+
+  const movers = [];
+  const platI0 = PLAT.s0 / STEP, platI1 = PLAT.s1 / STEP;
+  for (let i = 0; i < N - 1; i++) {
+    const a = PTS[i], b = PTS[i + 1];
+    const len = a.distanceTo(b) + 0.3;          // small overlap so joints have no gaps
+    const q = frameQuat(b.clone().sub(a));
+    const up = UP.clone().applyQuaternion(q);
+    const mid = a.clone().lerp(b, 0.5).addScaledVector(up, -TRACK_T / 2);
+    const isPlat = i >= platI0 && i < platI1;
+
+    const mesh = new THREE.Mesh(boxGeo, isPlat ? platMat : trackMat);
+    mesh.position.copy(mid);
+    mesh.quaternion.copy(q);
+    mesh.scale.set(TRACK_W, TRACK_T, len);
+    scene.add(mesh);
+
+    const desc = isPlat ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
+    const body = world.createRigidBody(desc.setTranslation(mid.x, mid.y, mid.z).setRotation(q));
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(TRACK_W / 2, TRACK_T / 2, len / 2).setFriction(0.6).setRestitution(0.05),
+      body
+    );
+    if (isPlat) movers.push({ body, mesh, base: mid.clone() });
+  }
+
+  // ---------------- checkpoints (glowing posts beside the track) ----------------
+  const cpMats = [], cpPos = [];
+  const postGeo = new THREE.CylinderGeometry(0.18, 0.18, 3.2, 10);
+  const orbGeo = new THREE.SphereGeometry(0.35, 14, 10);
+  CHECKPOINT_S.forEach(s => {
+    const p = pointAt(s);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x6b5a52, roughness: 0.5, emissive: 0x000000 });
+    const post = new THREE.Mesh(postGeo, mat);
+    post.position.set(p.x + TRACK_W / 2 + 0.8, p.y + 1.6, p.z);
+    scene.add(post);
+    const orb = new THREE.Mesh(orbGeo, mat);
+    orb.position.set(p.x + TRACK_W / 2 + 0.8, p.y + 3.4, p.z);
+    scene.add(orb);
+    cpMats.push(mat);
+    cpPos.push(p.clone().add(new THREE.Vector3(0, MARBLE_R + 0.05, 0)));
+  });
+
+  // ---------------- hammers (kinematic pendulums swinging across the track) ----------------
+  const hammerMat = new THREE.MeshStandardMaterial({ color: 0x2e2e38, roughness: 0.45, metalness: 0.5 });
+  const armMat = new THREE.MeshStandardMaterial({ color: 0x5b5b66, roughness: 0.5, metalness: 0.4 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xd9893f, roughness: 0.4, metalness: 0.2 });
+  for (const h of HAMMERS) {
+    const p = pointAt(h.s);
+    h.pivot = new THREE.Vector3(p.x, p.y + HAM_ARM + HAM_HALF[1] + 0.5, p.z);
+    h.group = new THREE.Group();
+    h.group.position.copy(h.pivot);
+    scene.add(h.group);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, HAM_ARM, 8), armMat);
+    arm.position.y = -HAM_ARM / 2;
+    h.group.add(arm);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(HAM_HALF[0] * 2, HAM_HALF[1] * 2, HAM_HALF[2] * 2), hammerMat);
+    head.position.y = -HAM_ARM;
+    h.group.add(head);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(HAM_HALF[0] * 2 + 0.04, 0.3, HAM_HALF[2] * 2 + 0.04), accentMat);
+    band.position.y = -HAM_ARM;
+    h.group.add(band);
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), armMat);
+    h.group.add(hub);
+
+    h.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(HAM_HALF[0], HAM_HALF[1], HAM_HALF[2]).setFriction(0.5).setRestitution(0.2),
+      h.body
+    );
+  }
+  function hammerPose(h, t) {
+    const th = HAM_AMP * Math.sin(h.w * t + h.phase);
+    const q = new THREE.Quaternion().setFromAxisAngle(Z_AXIS, th);
+    const pos = { x: h.pivot.x + HAM_ARM * Math.sin(th), y: h.pivot.y - HAM_ARM * Math.cos(th), z: h.pivot.z };
+    return { pos, q, quat: { x: q.x, y: q.y, z: q.z, w: q.w } };
+  }
+
+  // ---------------- finish ring (centred on the track, so the marble rolls through its hole) ----------------
+  const ringC = pointAt(RING_S);
+  const ringZ = ringC.z;
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0xf0b44c, metalness: 0.7, roughness: 0.3, emissive: 0x4a2a08, emissiveIntensity: 0.25 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(RING_R, RING_TUBE, 18, 128), ringMat);
+  ring.position.copy(ringC);
+  scene.add(ring);
+  for (let k = 0; k < 48; k++) {
+    const a = (k / 48) * Math.PI * 2;
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(
+      ringC.x + RING_R * Math.cos(a), ringC.y + RING_R * Math.sin(a), ringC.z));
+    world.createCollider(RAPIER.ColliderDesc.ball(RING_TUBE).setFriction(0.3).setRestitution(0.3), body);
+  }
+
+  // ---------------- marble: glass shell + coloured core + stripe to show the spin ----------------
+  const marbleGroup = new THREE.Group();
+  scene.add(marbleGroup);
+  const coreMat = new THREE.MeshStandardMaterial({ color: 0x1f8fa3, roughness: 0.2, emissive: 0x0a3a46, emissiveIntensity: 0.5 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xfff2d6, roughness: 0.3, emissive: 0x553a22, emissiveIntensity: 0.3 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xcff6ff, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.42, depthWrite: false,
+    clearcoat: 1, clearcoatRoughness: 0.03, ior: 1.5, specularIntensity: 1, envMapIntensity: 1.6,
+  });
+  marbleGroup.add(new THREE.Mesh(new THREE.SphereGeometry(MARBLE_R * 0.7, 24, 16), coreMat));
+  const stripe = new THREE.Mesh(new THREE.TorusGeometry(MARBLE_R * 0.72, 0.045, 8, 48), stripeMat);
+  stripe.rotation.x = 0.5;
+  marbleGroup.add(stripe);
+  marbleGroup.add(new THREE.Mesh(new THREE.SphereGeometry(MARBLE_R, 32, 24), glassMat));
+
+  const mBody = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic().setLinearDamping(0.03).setAngularDamping(0.25).setCcdEnabled(true)
+  );
+  world.createCollider(
+    RAPIER.ColliderDesc.ball(MARBLE_R).setDensity(MARBLE_DENSITY).setFriction(0.6).setRestitution(0.1),
+    mBody
+  );
+
+  const st = {
+    simT: 0, cp: 0, won: false, trauma: 0,
+    prevPos: new THREE.Vector3(), curPos: new THREE.Vector3(),
+    prevQ: new THREE.Quaternion(), curQ: new THREE.Quaternion(),
+    prevV: new THREE.Vector3(),
+  };
+  let snapCam = true;
+
+  function showMsg(text) {
+    const el = $('msg');
+    el.textContent = text;
+    el.style.opacity = 1;
+    clearTimeout(showMsg.t);
+    showMsg.t = setTimeout(() => { el.style.opacity = 0; }, 1600);
+  }
+  function refreshCheckpoints() {
+    cpMats.forEach((m, k) => {
+      const on = k <= st.cp;
+      m.emissive.set(on ? 0x9be8d6 : 0x000000);
+      m.emissiveIntensity = on ? 0.9 : 0;
+    });
+  }
+  function placeMarble(k) {
+    const p = cpPos[k];
+    mBody.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+    mBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    mBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    mBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    st.curPos.copy(p); st.prevPos.copy(p);
+    st.curQ.identity(); st.prevQ.identity();
+    st.prevV.set(0, 0, 0);
+    st.cp = k;
+    snapCam = true;
+    refreshCheckpoints();
+  }
+  function fallBack() {
+    placeMarble(st.cp);
+    showMsg(st.cp === 0 ? 'Fell off. Back to the start.' : 'Fell off. Back to the checkpoint.');
+  }
+  function win() {
+    st.won = true;
+    mBody.setLinearDamping(1.5);
+    $('win').style.display = 'flex';
+  }
+  function checkRing() {
+    const a = st.prevPos, b = st.curPos;
+    const t = (a.z - ringZ) / (a.z - b.z);
+    const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+    if (Math.hypot(x - ringC.x, y - ringC.y) < HOLE_R) win();
+  }
+
+  // Gentle forward push that keeps the marble fast, plus steering and braking.
+  function drive() {
+    const m = mBody.mass();
+    const tan = tanAt(clamp(-st.curPos.z, 0, S_END));
+    tan.y = 0;
+    if (tan.lengthSq() < 1e-6) tan.set(0, 0, -1);
+    tan.normalize();
+    const v = mBody.linvel();
+    const vAlong = v.x * tan.x + v.z * tan.z;
+    let a = 0;
+    if (vAlong < CRUISE) a += PUSH;
+    if (keys.up) a += PUSH_BOOST;
+    if (vAlong > TOP) a -= PUSH_BOOST;
+    if (keys.down) a -= BRAKE;
+    const steer = ((keys.right ? 1 : 0) - (keys.left ? 1 : 0)) * STEER;
+    mBody.addForce({ x: (tan.x * a + steer) * m, y: 0, z: tan.z * a * m }, true);
+  }
+
+  function physicsStep() {
+    st.simT += SIM_DT;
+    const t = st.simT;
+
+    for (const mv of movers) {
+      const off = PLAT.amp * Math.sin(PLAT.w * t);
+      mv.body.setNextKinematicTranslation({ x: mv.base.x + off, y: mv.base.y, z: mv.base.z });
+    }
+    for (const h of HAMMERS) {
+      const pose = hammerPose(h, t);
+      h.body.setNextKinematicTranslation(pose.pos);
+      h.body.setNextKinematicRotation(pose.quat);
+    }
+
+    if (!st.won) drive();
+    world.timestep = SIM_DT;
+    world.step();
+
+    const tp = mBody.translation();
+    st.prevPos.copy(st.curPos);
+    st.curPos.set(tp.x, tp.y, tp.z);
+    const tq = mBody.rotation();
+    st.prevQ.copy(st.curQ);
+    st.curQ.set(tq.x, tq.y, tq.z, tq.w);
+
+    // A sudden change in velocity means a real hit: small camera kick.
+    const lv = mBody.linvel();
+    const dv = Math.hypot(lv.x - st.prevV.x, lv.y - st.prevV.y, lv.z - st.prevV.z);
+    if (dv > 5) st.trauma = Math.min(1, st.trauma + 0.35);
+    st.prevV.set(lv.x, lv.y, lv.z);
+
+    // Checkpoints: passing one sets it as the respawn point.
+    const prog = -st.curPos.z;
+    for (let k = st.cp + 1; k < CHECKPOINT_S.length; k++) {
+      if (prog > CHECKPOINT_S[k]) { st.cp = k; refreshCheckpoints(); showMsg('Checkpoint reached'); }
+    }
+
+    if (!st.won && st.prevPos.z > ringZ && st.curPos.z <= ringZ) checkRing();
+    if (!st.won && (st.curPos.y < FALL_Y || Math.abs(st.curPos.x) > FALL_X)) fallBack();
+  }
+
+  // ---------------- camera: behind the marble, smoothed so it never spins fast ----------------
+  const camDir = new THREE.Vector3(0, 0, -1);
+  const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+  function updateCamera(dt, rp) {
+    const tan = tanAt(clamp(-rp.z, 0, S_END));
+    tan.y = 0;
+    if (tan.lengthSq() < 1e-6) tan.set(0, 0, -1);
+    tan.normalize();
+    if (snapCam) camDir.copy(tan);
+    camDir.lerp(tan, 1 - Math.exp(-dt * 1.5)).normalize();
+
+    const desired = rp.clone().addScaledVector(camDir, -10.5);
+    desired.y += 4.2;
+    const lookT = rp.clone().addScaledVector(camDir, 4);
+    lookT.y += 0.6;
+    if (snapCam) { camPos.copy(desired); camLook.copy(lookT); snapCam = false; }
+    const k = 1 - Math.exp(-dt * 10);
+    camPos.lerp(desired, k);
+    camLook.lerp(lookT, k);
+
+    st.trauma = Math.max(0, st.trauma - dt * 1.8);
+    const sh = st.trauma * st.trauma * 0.35;
+    camera.position.set(
+      camPos.x + (Math.random() - 0.5) * sh,
+      camPos.y + (Math.random() - 0.5) * sh,
+      camPos.z
+    );
+    camera.lookAt(camLook);
+  }
+
+  // ---------------- start ----------------
+  placeMarble(0);
+  $('again').onclick = () => {
+    st.won = false;
+    mBody.setLinearDamping(0.03);
+    $('win').style.display = 'none';
+    placeMarble(0);
+  };
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  const renderPos = new THREE.Vector3(), renderQ = new THREE.Quaternion();
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    acc += dt;
+    while (acc >= SIM_DT) { physicsStep(); acc -= SIM_DT; }
+    const alpha = acc / SIM_DT;
+
+    renderPos.lerpVectors(st.prevPos, st.curPos, alpha);
+    renderQ.copy(st.prevQ).slerp(st.curQ, alpha);
+    marbleGroup.position.copy(renderPos);
+    marbleGroup.quaternion.copy(renderQ);
+
+    for (const h of HAMMERS) h.group.quaternion.copy(hammerPose(h, st.simT).q);
+    for (const mv of movers) mv.mesh.position.set(mv.base.x + PLAT.amp * Math.sin(PLAT.w * st.simT), mv.base.y, mv.base.z);
+
+    updateCamera(dt, renderPos);
+    sky.position.copy(camera.position);
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

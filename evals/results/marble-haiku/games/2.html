@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glass Marble Sky Run</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f2b08a;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff7ee; }
+  canvas { display: block; }
+  .txt { position: fixed; pointer-events: none; text-shadow: 0 1px 6px rgba(70, 30, 15, 0.55); }
+  #time { left: 18px; top: 14px; font-size: 20px; font-variant-numeric: tabular-nums; }
+  #msg { left: 50%; top: 32%; transform: translate(-50%, -50%); font-size: 26px;
+    text-align: center; max-width: 90vw; }
+  #help { left: 18px; bottom: 12px; font-size: 14px; opacity: 0.85; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="time" class="txt">0.0 s</div>
+<div id="msg" class="txt"></div>
+<div id="help" class="txt">A / D or ← / → to steer · R to restart</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ---------------- tuning ----------------
+const G = 20;            // gravity (units/s^2), exaggerated so the run stays fast
+const ROLL = 5 / 7;      // solid sphere: slope pull reduced by I/(m r^2) = 2/5 -> 5/7
+const DRAG = 0.03;       // speed loss per second (rolling + air)
+const VMAX = 34, VMIN = -6;
+const STEER_ACC = 26;    // lateral push: low value = heavy, slow to change direction
+const LAT_DRAG = 2.4;
+const LAT_MAX = 9;
+const R = 1.4;           // marble radius
+const HW = 3.2;          // track half width
+const DEATH_Y = -12;
+const RESPAWN_TIME = 0.9;
+const FIXED = 1 / 120;
+const UP = new THREE.Vector3(0, 1, 0);
+const RUNWAY = 14;       // straight stretch after the ring
+
+const HAM_H = 9, HAM_L = 8, HAM_A = 0.55;          // pivot height, arm length, swing angle (rad)
+const HEAD_T = 3.2, HEAD_U = 1.0, HEAD_W = 0.8;    // hammer head half sizes
+const PLAT_T = 3.0, PLAT_B = 2.1, PLAT_A = 2.4, PLAT_W = 1.6;
+
+const GREEN = new THREE.Color(0x6fe0a6), BLUE = new THREE.Color(0x9fd8ff);
+
+// ---------------- renderer / scene ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.setClearColor(0xf2b08a);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xf2b08a, 170, 950);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 1200);
+
+// ---------------- route (centerline is the track's top surface) ----------------
+const ROUTE = [
+  [0, 78, 30], [0, 72, -40], [30, 66, -110], [72, 58, -170], [92, 48, -240],
+  [72, 40, -310], [30, 34, -372], [-12, 30, -436], [-42, 26, -504], [-32, 21, -572],
+  [10, 15, -640], [52, 11, -704], [40, 7, -770], [0, 4, -836], [-8, 2, -900]
+];
+const pts = ROUTE.map(p => new THREE.Vector3(...p));
+const endDir = pts[pts.length - 1].clone().sub(pts[pts.length - 2]).normalize();
+pts.push(pts[pts.length - 1].clone().addScaledVector(endDir, RUNWAY));
+const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+curve.arcLengthDivisions = 2000;
+const LT = curve.getLength();
+const RING_S = LT - RUNWAY;          // arc length where the ring sits
+
+function frameU(u) {
+  const P = curve.getPointAt(u);
+  const T = curve.getTangentAt(u).normalize();
+  const B = new THREE.Vector3().crossVectors(T, UP).normalize();   // lateral
+  const N = new THREE.Vector3().crossVectors(B, T).normalize();    // surface normal (up)
+  return { P, T, B, N };
+}
+const frameAt = s => frameU(THREE.MathUtils.clamp(s / LT, 0, 1));
+
+// ---------------- track mesh ----------------
+const SEG = 700;
+const FR = Array.from({ length: SEG + 1 }, (_, i) => frameU(i / SEG));
+const vPos = [], vNor = [], vIdx = [];
+function strip(A, Bf, Nf) {
+  const base = vPos.length / 3;
+  for (let i = 0; i <= SEG; i++) {
+    const a = A(FR[i]), b = Bf(FR[i]), n = Nf(FR[i]);
+    vPos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    vNor.push(n.x, n.y, n.z, n.x, n.y, n.z);
+  }
+  for (let i = 0; i < SEG; i++) {
+    const a0 = base + 2 * i, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
+    vIdx.push(a0, b0, a1, b0, b1, a1);
+  }
+}
+const DEPTH = 1.8;
+const side = (f, sg) => f.P.clone().addScaledVector(f.B, sg * HW);
+strip(f => side(f, -1), f => side(f, 1), f => f.N.clone());                                            // top
+strip(f => side(f, -1).addScaledVector(f.N, -DEPTH), f => side(f, 1).addScaledVector(f.N, -DEPTH),
+      f => f.N.clone().negate());                                                                       // underside
+strip(f => side(f, -1), f => side(f, -1).addScaledVector(f.N, -DEPTH), f => f.B.clone().negate());   // left edge
+strip(f => side(f, 1), f => side(f, 1).addScaledVector(f.N, -DEPTH), f => f.B.clone());               // right edge
+const trackGeo = new THREE.BufferGeometry();
+trackGeo.setAttribute('position', new THREE.Float32BufferAttribute(vPos, 3));
+trackGeo.setAttribute('normal', new THREE.Float32BufferAttribute(vNor, 3));
+trackGeo.setIndex(vIdx);
+const track = new THREE.Mesh(trackGeo, new THREE.MeshStandardMaterial({
+  color: 0xf6e4cc, roughness: 0.65, side: THREE.DoubleSide
+}));
+scene.add(track);
+
+// ---------------- checkpoints ----------------
+const cps = [0, 0.25, 0.5, 0.75].map(f => {
+  const F = frameAt(f * RING_S);
+  const mat = new THREE.MeshStandardMaterial({ color: BLUE, emissive: 0x2a7fc0, emissiveIntensity: 0.9 });
+  const m = new THREE.Mesh(new THREE.TorusGeometry(HW, 0.12, 6, 48), mat);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), F.N);
+  m.position.copy(F.P).addScaledVector(F.N, 0.15);
+  scene.add(m);
+  return { s: f * RING_S, mat };
+});
+function setCp(i, passed) {
+  cps[i].mat.color.copy(passed ? GREEN : BLUE);
+  cps[i].mat.emissive.set(passed ? 0x2fbf7a : 0x2a7fc0);
+}
+
+// ---------------- finish ring ----------------
+const ringF = frameAt(RING_S);
+const ring = new THREE.Mesh(new THREE.TorusGeometry(9, 0.7, 16, 72), new THREE.MeshStandardMaterial({
+  color: 0xffd58a, emissive: 0xff9040, emissiveIntensity: 0.45, roughness: 0.3, metalness: 0.1
+}));
+ring.position.copy(ringF.P).addScaledVector(ringF.N, 9);
+ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), ringF.T);
+scene.add(ring);
+
+// ---------------- hammers ----------------
+const hazardMat = new THREE.MeshStandardMaterial({ color: 0xd9583a, roughness: 0.45, emissive: 0x3a0c02, emissiveIntensity: 0.6 });
+const metalMat = new THREE.MeshStandardMaterial({ color: 0x5d4b45, roughness: 0.6 });
+const headGeo = new THREE.BoxGeometry(2 * HEAD_T, 2 * HEAD_U, 2 * HEAD_W);
+function bar(center, dir, len, radius, mat) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 10), mat);
+  m.position.copy(center);
+  m.quaternion.setFromUnitVectors(UP, dir);
+  scene.add(m);
+  return m;
+}
+const hammers = [
+  { s: 0.36 * RING_S, ph: 0.0, w: 2 * Math.PI / 2.6 },
+  { s: 0.80 * RING_S, ph: 1.9, w: 2 * Math.PI / 2.4 },
+].map(h => {
+  const F = frameAt(h.s);
+  const piv = F.P.clone().addScaledVector(F.N, HAM_H);
+  // gantry: two pylons outside the track and a crossbar at pivot height
+  for (const sg of [-1, 1]) {
+    const base = F.P.clone().addScaledVector(F.B, sg * (HW + 1.6));
+    bar(base.clone().addScaledVector(F.N, HAM_H / 2), F.N, HAM_H, 0.35, metalMat);
+  }
+  bar(piv, F.B, 2 * (HW + 1.6), 0.3, metalMat);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), metalMat);
+  cap.position.copy(piv); scene.add(cap);
+  return {
+    ...h, F, piv,
+    head: new THREE.Mesh(headGeo, hazardMat),
+    arm: new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1, 8), metalMat),
+  };
+});
+hammers.forEach(h => { scene.add(h.head, h.arm); });
+
+// returns head pose at sim time t
+function hammerPose(h, t) {
+  const ph = h.w * t + h.ph;
+  const a = HAM_A * Math.sin(ph), av = HAM_A * h.w * Math.cos(ph);
+  const { T, B, N } = h.F;
+  const sa = Math.sin(a), ca = Math.cos(a);
+  const u = N.clone().multiplyScalar(-ca).addScaledVector(B, sa);      // arm direction
+  const c = h.piv.clone().addScaledVector(u, HAM_L);                   // head centre
+  const vel = N.clone().multiplyScalar(sa).addScaledVector(B, ca).multiplyScalar(HAM_L * av);
+  const w = new THREE.Vector3().crossVectors(T, u);
+  return { c, u, w, T, vel };
+}
+
+// marble vs hammer head: sphere against an oriented box
+function hammerHit(h, pos, B) {
+  const k = hammerPose(h, simT);
+  const d = pos.clone().sub(k.c);
+  const cl = new THREE.Vector3()
+    .addScaledVector(k.T, THREE.MathUtils.clamp(d.dot(k.T), -HEAD_T, HEAD_T))
+    .addScaledVector(k.u, THREE.MathUtils.clamp(d.dot(k.u), -HEAD_U, HEAD_U))
+    .addScaledVector(k.w, THREE.MathUtils.clamp(d.dot(k.w), -HEAD_W, HEAD_W));
+  if (d.clone().sub(cl).lengthSq() >= R * R) return null;
+  const lat = d.dot(B);
+  const sgn = Math.abs(lat) > 0.05 ? Math.sign(lat) : (Math.sign(k.vel.dot(B)) || 1);
+  return { vel: k.vel, side: sgn };
+}
+
+// ---------------- moving platform ----------------
+const PLAT_S = 0.58 * RING_S;
+const platF = frameAt(PLAT_S);
+const platMesh = new THREE.Mesh(new THREE.BoxGeometry(2 * PLAT_T, 1.6, 2 * PLAT_B),
+  new THREE.MeshStandardMaterial({ color: 0xf2b84b, roughness: 0.5, emissive: 0x2a1400, emissiveIntensity: 0.5 }));
+scene.add(platMesh);
+const platX = t => PLAT_A * Math.sin(PLAT_W * t);
+const platVX = t => PLAT_A * PLAT_W * Math.cos(PLAT_W * t);
+
+// ---------------- sky, sun, clouds ----------------
+const sunDir = new THREE.Vector3(-0.35, 0.55, -0.75).normalize();
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
+  uniforms: {
+    top: { value: new THREE.Color(0x2e5b8a) },
+    mid: { value: new THREE.Color(0xe7855c) },
+    hor: { value: new THREE.Color(0xffd08a) },
+    low: { value: new THREE.Color(0x5b4a48) },
+    sunDir: { value: sunDir.clone() },
+  },
+  vertexShader: `
+    varying vec3 vDir;
+    void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform vec3 low; uniform vec3 sunDir;
+    varying vec3 vDir;
+    void main() {
+      vec3 d = normalize(vDir);
+      float h = d.y;
+      vec3 up = mix(hor, mid, smoothstep(0.0, 0.22, h));
+      up = mix(up, top, smoothstep(0.22, 0.85, h));
+      vec3 dn = mix(hor, low, smoothstep(0.0, 0.35, -h));
+      vec3 c = h > 0.0 ? up : dn;
+      float sd = max(dot(d, normalize(sunDir)), 0.0);
+      c += vec3(1.0, 0.75, 0.45) * (pow(sd, 18.0) * 0.45 + pow(sd, 260.0));
+      gl_FragColor = vec4(c, 1.0);
+      #include <colorspace_fragment>
+    }`,
+});
+const skyGeo = new THREE.SphereGeometry(800, 32, 16);
+const sky = new THREE.Mesh(skyGeo, skyMat);
+sky.renderOrder = -1;
+scene.add(sky);
+
+const sun = new THREE.DirectionalLight(0xffc48a, 2.4);
+sun.position.copy(sunDir).multiplyScalar(100);
+scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xffd9b5, 0x3e4f66, 0.9));
+
+// reflections for the glass: bake the sky once
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+envScene.add(new THREE.Mesh(skyGeo, skyMat));
+scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
+pmrem.dispose();
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(7);
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xfff1e4, emissive: 0x3b2418, emissiveIntensity: 0.25 });
+const cloudGeo = new THREE.SphereGeometry(1, 12, 9);
+for (let i = 0; i < 48; i++) {                       // clouds sit below the track
+  const F = frameU(rnd());
+  const g = new THREE.Group();
+  g.position.copy(F.P).addScaledVector(F.B, (rnd() - 0.5) * 190).addScaledVector(F.T, (rnd() - 0.5) * 40);
+  g.position.y = F.P.y - 20 - rnd() * 22;
+  const n = 5 + Math.floor(rnd() * 3);
+  for (let k = 0; k < n; k++) {
+    const m = new THREE.Mesh(cloudGeo, cloudMat);
+    const r = 6 + rnd() * 7;
+    m.scale.set(r * 1.4, r * 0.6, r);
+    m.position.set((rnd() - 0.5) * 26, (rnd() - 0.5) * 4, (rnd() - 0.5) * 10);
+    g.add(m);
+  }
+  scene.add(g);
+}
+
+// ---------------- marble ----------------
+const marble = new THREE.Group();
+const shell = new THREE.Mesh(new THREE.SphereGeometry(R, 40, 28), new THREE.MeshStandardMaterial({
+  color: 0xc9f0ff, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.5,
+  depthWrite: false, envMapIntensity: 2.2
+}));
+shell.renderOrder = 2;
+const spin = new THREE.Group();
+const core = new THREE.Mesh(new THREE.SphereGeometry(R * 0.6, 24, 18), new THREE.MeshStandardMaterial({
+  color: 0xffa24d, emissive: 0xff6a2a, emissiveIntensity: 0.35, roughness: 0.35
+}));
+const band = new THREE.Mesh(new THREE.TorusGeometry(R * 0.78, R * 0.07, 8, 48), new THREE.MeshStandardMaterial({
+  color: 0xfff1d6, emissive: 0x553311, roughness: 0.4
+}));
+band.rotation.x = Math.PI / 2;
+spin.add(core, band);
+marble.add(shell, spin);
+scene.add(marble);
+
+// ---------------- state ----------------
+const S = { mode: 'track', s: 0, v: 6, x: 0, vx: 0, cp: 0, t: 0, timer: 0, p: new THREE.Vector3(), vel: new THREE.Vector3() };
+let simT = 0;
+
+function worldPos() {
+  if (S.mode === 'air' || S.mode === 'respawn') return S.p.clone();
+  const F = frameAt(S.s);
+  return F.P.addScaledVector(F.N, R).addScaledVector(F.B, S.x);
+}
+function toAir(F, extra) {
+  S.mode = 'air';
+  S.p.copy(F.P).addScaledVector(F.N, R).addScaledVector(F.B, S.x);
+  S.vel.copy(F.T).multiplyScalar(S.v).addScaledVector(F.B, S.vx);
+  if (extra) S.vel.add(extra);
+}
+function finish() {
+  S.mode = 'won';
+  say(`Through the ring in ${S.t.toFixed(1)} s. Press R to run again.`, Infinity);
+}
+function respawn() {
+  const c = cps[S.cp];
+  Object.assign(S, { mode: 'track', s: c.s + 2, v: 5, x: 0, vx: 0 });
+}
+
+function trackStep(dt, steer) {
+  const F0 = frameAt(S.s);
+  // slope pull (rolling sphere) minus drag; heavy marble keeps its speed on the flats
+  S.v = THREE.MathUtils.clamp(S.v + (-G * F0.T.y * ROLL - DRAG * S.v) * dt, VMIN, VMAX);
+  S.s += S.v * dt;
+  if (S.s < 0) { S.s = 0; S.v = Math.max(S.v, 0); }
+  S.vx = THREE.MathUtils.clamp(S.vx + (steer * STEER_ACC - LAT_DRAG * S.vx) * dt, -LAT_MAX, LAT_MAX);
+  S.x += S.vx * dt;
+
+  if (S.s >= RING_S) { finish(); return; }
+
+  for (let i = S.cp + 1; i < cps.length; i++) {
+    if (S.s >= cps[i].s) { S.cp = i; setCp(i, true); say('Checkpoint reached', 1.2); }
+  }
+
+  // moving platform: shoves sideways (or blocks along the track)
+  const px = platX(simT), pvx = platVX(simT);
+  const oS = (PLAT_T + R) - Math.abs(S.s - PLAT_S);
+  const oX = (PLAT_B + R) - Math.abs(S.x - px);
+  if (oS > 0 && oX > 0) {
+    if (oX < oS) {
+      const sg = S.x >= px ? 1 : -1;
+      S.x = px + sg * (PLAT_B + R);
+      S.vx = pvx + sg * 5;
+    } else {
+      const sg = S.s >= PLAT_S ? 1 : -1;
+      S.s = PLAT_S + sg * (PLAT_T + R);
+      S.v = 0;
+    }
+  }
+
+  const F = frameAt(S.s);
+  if (Math.abs(S.x) > HW) { toAir(F); return; }      // rolled past the edge
+
+  const pos = F.P.clone().addScaledVector(F.N, R).addScaledVector(F.B, S.x);
+  for (const h of hammers) {
+    const hit = hammerHit(h, pos, F.B);
+    if (hit) {
+      toAir(F, hit.vel.clone().multiplyScalar(0.9).addScaledVector(F.B, hit.side * 6).addScaledVector(UP, 2.5));
+      say('Knocked off the track!', 1.6);
+      return;
+    }
+  }
+}
+
+function airStep(dt) {
+  S.vel.y -= G * dt;
+  S.vel.multiplyScalar(1 - 0.05 * dt);
+  S.p.addScaledVector(S.vel, dt);
+  if (S.p.y < DEATH_Y) {
+    S.mode = 'respawn';
+    S.timer = RESPAWN_TIME;
+    say('Fell off. Back to the last checkpoint.', RESPAWN_TIME + 0.8);
+  }
+}
+
+function simStep(dt, steer) {
+  simT += dt;
+  if (S.mode === 'track') trackStep(dt, steer);
+  else if (S.mode === 'air') airStep(dt);
+  else if (S.mode === 'respawn') { S.timer -= dt; if (S.timer <= 0) respawn(); }
+  if (S.mode === 'track' || S.mode === 'air') S.t += dt;
+}
+
+// ---------------- input / messages ----------------
+const keys = {};
+let msgUntil = 0;
+const msgEl = document.getElementById('msg');
+const timeEl = document.getElementById('time');
+function say(text, secs) { msgEl.textContent = text; msgUntil = performance.now() + secs * 1000; }
+function steerInput() {
+  return ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0);
+}
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'KeyR') restart();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------------- loop ----------------
+const prevW = new THREE.Vector3(), curW = new THREE.Vector3();
+const camDir = new THREE.Vector3(0, 0, -1);
+const spinQ = new THREE.Quaternion(), tmpQ = new THREE.Quaternion();
+let accum = 0, lastNow = 0;
+
+function restart() {
+  Object.assign(S, { mode: 'track', s: 0, v: 6, x: 0, vx: 0, cp: 0, t: 0, timer: 0 });
+  cps.forEach((_, i) => setCp(i, i === 0));
+  camDir.set(0, 0, -1);
+  curW.copy(worldPos()); prevW.copy(curW);
+  say('Keep rolling. Steer with A / D. Pass through the ring.', 4);
+}
+
+function placeHammer(h) {
+  const k = hammerPose(h, simT);
+  h.head.position.copy(k.c);
+  h.head.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(k.T, k.u, k.w));
+  h.arm.position.copy(h.piv).addScaledVector(k.u, (HAM_L - HEAD_U) / 2);
+  h.arm.quaternion.setFromUnitVectors(UP, k.u);
+  h.arm.scale.set(1, HAM_L - HEAD_U, 1);
+}
+
+function frame(now) {
+  const dtF = lastNow ? Math.min((now - lastNow) / 1000, 0.1) : 0;
+  lastNow = now;
+  accum += dtF;
+  const steer = steerInput();
+  while (accum >= FIXED) {
+    prevW.copy(curW);
+    simStep(FIXED, steer);
+    curW.copy(worldPos());
+    // rolling spin: distance travelled / radius, about the horizontal axis UP x heading
+    const d = curW.clone().sub(prevW);
+    const hl = Math.hypot(d.x, d.z);
+    if (S.mode === 'track' && hl > 1e-6) {
+      const axis = new THREE.Vector3(d.z / hl, 0, -d.x / hl);   // UP x heading
+      tmpQ.setFromAxisAngle(axis, d.length() / R);
+      spinQ.premultiply(tmpQ);
+    }
+    accum -= FIXED;
+  }
+
+  const alpha = accum / FIXED;
+  const mp = prevW.clone().lerp(curW, alpha);
+  marble.position.copy(mp);
+  marble.visible = S.mode !== 'respawn';
+  spin.quaternion.copy(spinQ);
+
+  hammers.forEach(placeHammer);
+  platMesh.position.copy(platF.P).addScaledVector(platF.N, 0.8).addScaledVector(platF.B, platX(simT));
+  platMesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(platF.T, platF.N, platF.B));
+
+  // chase camera: heading eases slowly toward the track direction, so it never spins fast
+  if (S.mode === 'track' || S.mode === 'won') {
+    const T = frameAt(S.s).T;
+    const tgt = new THREE.Vector3(T.x, 0, T.z);
+    if (tgt.lengthSq() > 1e-6) {
+      tgt.normalize();
+      camDir.lerp(tgt, 1 - Math.exp(-1.4 * dtF)).normalize();
+    }
+  }
+  const want = mp.clone().addScaledVector(camDir, -17).addScaledVector(UP, 7.5);
+  camera.position.lerp(want, 1 - Math.exp(-4 * dtF));
+  camera.lookAt(mp.x + camDir.x * 4, mp.y + 1.2, mp.z + camDir.z * 4);
+  sky.position.copy(camera.position);
+
+  if (S.mode !== 'won' && now > msgUntil) msgEl.textContent = '';
+  timeEl.textContent = S.t.toFixed(1) + ' s';
+  renderer.render(scene, camera);
+}
+
+// Smoke-test hook (read-only state for automated checks)
+window.__game = { S, get simT() { return simT; }, RING_S, LT, cps: cps.map(c => c.s) };
+
+restart();
+camera.position.copy(curW).addScaledVector(camDir, -17).addScaledVector(UP, 7.5);
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>

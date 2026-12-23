@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sundown Roller</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f2a35e; }
+  body { font-family: Bahnschrift, "DIN Alternate", "Avenir Next", "Segoe UI", sans-serif; color: #12333d; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #veil { position: fixed; inset: 0; background: #ffe6bf; opacity: 1; pointer-events: none; transition: opacity .2s linear; }
+  #hint, #toast, #message { position: fixed; pointer-events: none; transition: opacity .35s ease; }
+  #hint { left: 32px; bottom: 28px; opacity: 0; background: #fff1d8; padding: 14px 18px; border-radius: 4px; font-size: 17px; line-height: 1.55; }
+  #hint b { display: inline-block; min-width: 8.2em; font-weight: 600; }
+  #toast { left: 50%; top: 9%; transform: translateX(-50%); opacity: 0; background: #12333d; color: #fff1d8; padding: 8px 18px; border-radius: 4px; font-size: 19px; }
+  #message { left: 0; right: 0; top: 24%; text-align: center; opacity: 1; padding: 0 24px; }
+  #message h1 { margin: 0 0 10px; font-size: clamp(38px, 6vw, 80px); line-height: 1; font-weight: 700; letter-spacing: -.02em; }
+  #message p { margin: 0 auto; font-size: 20px; line-height: 1.45; max-width: 34em; }
+  #message.won { color: #fff6e4; text-shadow: 0 2px 14px #12333dcc; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="veil"></div>
+<div id="hint">
+  <b>W / Up</b>roll forward<br>
+  <b>A D / Left Right</b>steer<br>
+  <b>S / Down</b>brake, then reverse<br>
+  <b>R</b>back to last checkpoint
+</div>
+<div id="toast" role="status">Checkpoint</div>
+<div id="message"><h1>Sundown Roller</h1><p>Loading the track</p></div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const veil = $('veil'), hint = $('hint'), toast = $('toast'), message = $('message');
+
+function showMessage(title, text, won = false) {
+  message.querySelector('h1').textContent = title;
+  message.querySelector('p').textContent = text;
+  message.classList.toggle('won', won);
+  message.style.opacity = 1;
+}
+
+async function loadRapier() {
+  const urls = [
+    'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js',
+    'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.12.0/rapier.es.js',
+    'https://esm.sh/@dimforge/rapier3d-compat@0.14.0',
+  ];
+  let last;
+  for (const url of urls) {
+    try {
+      const m = await import(url);
+      const R = m.init ? m : m.default;
+      await R.init();
+      return R;
+    } catch (e) { last = e; console.warn('Physics engine source failed, trying the next one:', url, e); }
+  }
+  throw last;
+}
+
+try {
+  const [THREE, RAPIER] = await Promise.all([import('three'), loadRapier()]);
+  startGame(THREE, RAPIER);
+} catch (e) {
+  console.error(e);
+  showMessage('Could not start', 'The game needs an internet connection and a browser with WebGL 2. Check both, then reload. Details: ' + (e?.message || e));
+}
+
+function startGame(THREE, RAPIER) {
+  const V3 = THREE.Vector3;
+  const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  let seed = 7;                                   // fixed seed: the sky is the same every run
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+  /* ---------- Tuning ---------- */
+  const DT = 1 / 120;            // fixed physics step
+  const GRAVITY = 30;            // strong gravity keeps the marble planted
+  const MASS = 8;
+  const ROLL = 1.4;              // a rolling solid sphere resists like 1.4x its mass
+  const TOP_SPEED = 27;
+  const HALF_W = 5;              // half the track width; the marble radius is 1
+
+  /* ---------- Track centreline: [length, turn in degrees (+ left), pitch reached in degrees] ---------- */
+  const SEGMENTS = [
+    [70, 0, -4], [80, 40, -4],        // railed run-in
+    [120, -70, -7],                   // first open bend
+    [90, 0, 0],                       // hammer 1
+    [140, 100, -3],
+    [50, 0, 0], [110, 0, 0],          // moving platform
+    [140, -95, -5],
+    [80, 0, 5], [80, 0, 0],           // climb to hammer 2
+    [160, 120, -7],                   // long fast sweeper
+    [60, -40, -2], [60, 40, -2],      // S-bend
+    [110, 0, 2],                      // ring
+  ];
+  const GAP = [560, 588];
+  const CHECKPOINTS = [150, 292, 512, 606, 865, 1135];
+  const HAMMERS = [{ s: 330, period: 3.4, phase: 0.4 }, { s: 925, period: 3.0, phase: 2.0 }];
+  const RING_S = 1312, START_S = 12;
+  const RAILS = [                     // [side, from, to]
+    [-1, 0, 160], [1, 0, 160],        // nobody can fall before the first checkpoint
+    [1, 378, 495], [1, 972, 1116],    // outside of the two big left-handers
+    [-1, 1278, 1350], [1, 1278, 1350],
+  ];
+
+  const samples = [];
+  {
+    let yaw = 0, pitch = 0;
+    const p = new V3();
+    for (const [len, turn, pitchEnd] of SEGMENTS) {
+      const peak = THREE.MathUtils.degToRad(turn) / (len * 0.75);
+      const p0 = pitch, p1 = THREE.MathUtils.degToRad(pitchEnd);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const k = peak * smooth(0, 0.25, t) * (1 - smooth(0.75, 1, t));
+        pitch = lerp(p0, p1, smooth(0, 0.5, t));
+        samples.push({ p: p.clone(), yaw, pitch, bank: clamp(k * 14, -0.3, 0.3) });
+        yaw += k;
+        p.x -= Math.sin(yaw) * Math.cos(pitch);
+        p.y += Math.sin(pitch);
+        p.z -= Math.cos(yaw) * Math.cos(pitch);
+      }
+      pitch = p1;
+    }
+    samples.push({ p: p.clone(), yaw, pitch, bank: 0 });
+  }
+  const LENGTH = samples.length - 1;
+
+  const newFrame = () => ({ p: new V3(), F: new V3(), R: new V3(), U: new V3(), yaw: 0, pitch: 0 });
+  function frameAt(s, out = newFrame()) {
+    s = clamp(s, 0, LENGTH);
+    const i = Math.min(Math.floor(s), LENGTH - 1), t = s - i, a = samples[i], b = samples[i + 1];
+    const yaw = lerp(a.yaw, b.yaw, t), pitch = lerp(a.pitch, b.pitch, t), bank = lerp(a.bank, b.bank, t);
+    out.p.lerpVectors(a.p, b.p, t);
+    out.F.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw), c = Math.cos(bank), sn = Math.sin(bank);
+    out.R.set(rx, 0, rz);
+    out.U.crossVectors(out.R, out.F);
+    const ux = out.U.x, uy = out.U.y, uz = out.U.z;
+    out.R.set(rx * c + ux * sn, uy * sn, rz * c + uz * sn);
+    out.U.set(ux * c - rx * sn, uy * c, uz * c - rz * sn);
+    out.yaw = yaw; out.pitch = pitch;
+    return out;
+  }
+  const basisQuat = (f) => new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(f.R, f.U, f.F.clone().negate()));
+  const local = (f, r, u, fwd) => f.p.clone().addScaledVector(f.R, r).addScaledVector(f.U, u).addScaledVector(f.F, fwd);
+
+  /* ---------- Renderer, light ---------- */
+  const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
+  let pixelRatio = Math.min(window.devicePixelRatio, 1.25);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0xf59a55, 220, 1300);
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 4000);
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const SUN = new V3(-0.5, 0.125, -0.866).normalize();     // the visible sun: low, ahead
+  const KEY = new V3(-0.36, 0.76, -0.54).normalize();      // the light that shades the track
+  scene.add(new THREE.HemisphereLight(0xffe2bd, 0xc9785a, 1.6));
+  const key = new THREE.DirectionalLight(0xffd3a0, 3);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  const SHADOW_R = 36, sc = key.shadow.camera;
+  sc.left = -SHADOW_R; sc.right = SHADOW_R; sc.top = SHADOW_R; sc.bottom = -SHADOW_R; sc.near = 1; sc.far = 150;
+  key.shadow.bias = -0.0006; key.shadow.normalBias = 0.05;
+  scene.add(key, key.target);
+  const lightX = new V3().crossVectors(new V3(0, 1, 0), KEY).normalize();
+  const lightY = new V3().crossVectors(KEY, lightX);
+
+  /* ---------- Sky and clouds ---------- */
+  const noiseTex = (() => {
+    const N = 256, data = new Uint8Array(N * N * 4), octaves = [];
+    for (let o = 0, f = 4; o < 5; o++, f *= 2) octaves.push({ f, amp: 0.5 ** o, g: Float32Array.from({ length: f * f }, rnd) });
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let v = 0, sum = 0;
+      for (const { f, amp, g } of octaves) {
+        const fx = x / N * f, fy = y / N * f, x0 = Math.floor(fx), y0 = Math.floor(fy);
+        const tx = smooth(0, 1, fx - x0), ty = smooth(0, 1, fy - y0), x1 = (x0 + 1) % f, y1 = (y0 + 1) % f;
+        v += amp * lerp(lerp(g[y0 * f + x0], g[y0 * f + x1], tx), lerp(g[y1 * f + x0], g[y1 * f + x1], tx), ty);
+        sum += amp;
+      }
+      const c = clamp((v / sum - 0.5) * 1.7 + 0.5, 0, 1) * 255, i = (y * N + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = c; data[i + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.needsUpdate = true;
+    return t;
+  })();
+
+  const glv = (v) => `vec3(${v.x.toFixed(5)}, ${v.y.toFixed(5)}, ${v.z.toFixed(5)})`;
+  const glc = (hex) => { const c = new THREE.Color(hex); return `vec3(${c.r.toFixed(5)}, ${c.g.toFixed(5)}, ${c.b.toFixed(5)})`; };
+  const SKY_GLSL = /* glsl */`
+    uniform sampler2D uNoise;
+    const vec3 SUN = ${glv(SUN)};
+    const vec3 KEY = ${glv(KEY)};
+    vec3 sky(vec3 d) {
+      float h = max(d.y, 0.0);
+      vec3 c = mix(${glc(0xf47a3a)}, ${glc(0xffae55)}, smoothstep(0.0, 0.10, h));
+      c = mix(c, ${glc(0xf6d597)}, smoothstep(0.08, 0.24, h));
+      c = mix(c, ${glc(0x5b9fa5)}, smoothstep(0.20, 0.50, h));
+      c = mix(c, ${glc(0x174a61)}, smoothstep(0.45, 0.95, h));
+      float sd = max(dot(d, SUN), 0.0);
+      vec2 uv = d.xz / (h + 0.12);
+      float streak = texture2D(uNoise, uv * vec2(0.045, 0.15)).r;
+      streak = smoothstep(0.52, 0.80, streak) * smoothstep(0.03, 0.14, h) * (1.0 - smoothstep(0.55, 0.85, h));
+      c = mix(c, mix(${glc(0xd9603c)}, ${glc(0xffdc9c)}, pow(sd, 4.0)), streak * 0.75);
+      c += ${glc(0xffa53d)} * (pow(sd, 10.0) * 0.28 + pow(sd, 140.0) * 0.55);
+      c = mix(c, vec3(1.5, 1.25, 0.8), smoothstep(0.9976, 0.9982, sd) * step(0.0, d.y));
+      return c;
+    }`;
+  const OUT_GLSL = `
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>`;
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 20), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { uNoise: { value: noiseTex } },
+    vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `${SKY_GLSL} varying vec3 vD; void main(){ gl_FragColor = vec4(sky(normalize(vD)), 1.0); ${OUT_GLSL} }`,
+  }));
+  dome.renderOrder = -10; dome.frustumCulled = false;
+  scene.add(dome);
+
+  const seaY = Math.min(...samples.map((q) => q.p.y)) - 30;
+  const seaTime = { value: 0 };
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    uniforms: { uNoise: { value: noiseTex }, uTime: seaTime },
+    vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`${SKY_GLSL}
+      uniform float uTime; varying vec3 vW;
+      float puff(vec2 u) { return texture2D(uNoise, u).r * 0.65 + texture2D(uNoise, u * 2.7 + 0.31).r * 0.35; }
+      void main() {
+        vec2 u = vW.xz * 0.0021 + vec2(uTime * 0.0006, 0.0);
+        float h = puff(u), toward = puff(u + SUN.xz * 0.014);
+        float lit = clamp(0.5 + (h - toward) * 3.6, 0.0, 1.0);
+        vec3 c = mix(${glc(0xb5553f)}, ${glc(0xffd9a3)}, lit);
+        c = mix(${glc(0x4f7f86)}, c, smoothstep(0.24, 0.52, h));
+        vec3 d = vW - cameraPosition;
+        float dist = length(d.xz);
+        c = mix(c, sky(normalize(vec3(d.x, 0.0, d.z))), smoothstep(350.0, 2300.0, dist));
+        gl_FragColor = vec4(c, 1.0); ${OUT_GLSL}
+      }`,
+  }));
+  sea.position.y = seaY; sea.frustumCulled = false;
+  scene.add(sea);
+
+  { // Cloud heads rising out of the cloud sea: opaque and instanced, so one cheap draw call
+    const lumps = [], m = new THREE.Matrix4(), q = new THREE.Quaternion();
+    const addCluster = (x, z, size) => {
+      for (let i = 0; i < 6; i++) {
+        const a = rnd() * 6.28, r = rnd() * size * 1.5, k = size * (0.55 + rnd() * 0.55) * (1 - r / size * 0.25);
+        lumps.push(m.clone().compose(new V3(x + Math.cos(a) * r, seaY - k * 0.2, z + Math.sin(a) * r * 0.7), q, new V3(k * 1.35, k * 0.8, k)));
+      }
+    };
+    for (let i = 0; i < 48; i++) {
+      const f = frameAt(rnd() * LENGTH), side = (rnd() < 0.5 ? -1 : 1) * (15 + rnd() * 260);
+      addCluster(f.p.x + f.R.x * side, f.p.z + f.R.z * side, 9 + rnd() * 13);
+    }
+    for (let i = 0, made = 0; i < 400 && made < 22; i++) {   // tall towers, kept far from the track
+      const x = lerp(-1300, 700, rnd()), z = lerp(-1800, 500, rnd());
+      if (samples.some((p, j) => j % 20 === 0 && Math.hypot(p.p.x - x, p.p.z - z) < 380)) continue;
+      addCluster(x, z, 60 + rnd() * 60); made++;
+    }
+    const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 4), new THREE.ShaderMaterial({
+      uniforms: { uNoise: { value: noiseTex } },
+      vertexShader: /* glsl */`varying vec3 vW, vN; void main() {
+        mat3 m = mat3(instanceMatrix);
+        vec3 p = position * (1.0 + 0.06 * sin(position.x * 7.0 + instanceMatrix[3].x) * sin(position.y * 6.0 + position.z * 5.0));
+        vN = normalize(m * (position / vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]))));
+        vec4 w = modelMatrix * instanceMatrix * vec4(p, 1.0);
+        vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: /* glsl */`${SKY_GLSL} varying vec3 vW, vN; void main() {
+        vec3 n = normalize(vN), d = vW - cameraPosition;
+        float lit = smoothstep(-0.35, 0.95, dot(n, normalize(SUN + KEY * 0.7)));
+        vec3 c = mix(${glc(0xb9604a)}, ${glc(0xffe0b0)}, lit);
+        float rim = pow(1.0 - abs(dot(n, normalize(d))), 3.0);
+        c += ${glc(0xffb060)} * rim * 0.45;
+        c = mix(${glc(0xd98a62)}, c, smoothstep(${(seaY - 1).toFixed(2)}, ${(seaY + 9).toFixed(2)}, vW.y));
+        c = mix(c, sky(normalize(vec3(d.x, 0.0, d.z))), smoothstep(250.0, 1900.0, length(d.xz)) * 0.9);
+        gl_FragColor = vec4(c, 1.0); ${OUT_GLSL} }`,
+    }), lumps.length);
+    lumps.forEach((x, i) => mesh.setMatrixAt(i, x));
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
+
+  /* ---------- Materials ---------- */
+  function canvasTexture(w, h, draw) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+  const deckTex = canvasTexture(512, 512, (g, w, h) => {
+    g.fillStyle = '#ead4ad'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#dabd90'; g.fillRect(0, 0, w, h / 2);          // alternating slabs read as speed
+    for (let i = 0; i < 1400; i++) {
+      g.fillStyle = rnd() < 0.5 ? 'rgba(120,80,50,.07)' : 'rgba(255,250,230,.13)';
+      g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 3);
+    }
+    g.fillStyle = '#a77e58'; g.fillRect(0, 0, w, 5); g.fillRect(0, h / 2, w, 5);
+    g.fillStyle = '#1d5560'; g.fillRect(0, 0, 26, h); g.fillRect(w - 26, 0, 26, h);
+    g.strokeStyle = '#c4a071'; g.lineWidth = 15; g.lineJoin = 'miter';
+    g.beginPath(); g.moveTo(w / 2 - 52, h * 0.82); g.lineTo(w / 2, h * 0.7); g.lineTo(w / 2 + 52, h * 0.82); g.stroke();
+  });
+  const dangerTex = canvasTexture(512, 256, (g, w, h) => {
+    g.fillStyle = '#f0dcb8'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#c9371f';
+    for (let x = -h; x < w; x += 128) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + 64, h); g.lineTo(x + 64 + h, 0); g.lineTo(x + h, 0); g.fill(); }
+  });
+  const mat = {
+    deck: new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.55 }),
+    side: new THREE.MeshLambertMaterial({ color: 0x1d5560 }),
+    rail: new THREE.MeshLambertMaterial({ color: 0x2b6d76 }),
+    dark: new THREE.MeshLambertMaterial({ color: 0x20444c }),
+    red: new THREE.MeshStandardMaterial({ color: 0xcf3a20, roughness: 0.4 }),
+    cream: new THREE.MeshLambertMaterial({ color: 0xffedcc }),
+  };
+  const GOAL = 0x4df5e0;
+
+  /* ---------- Physics world, swept track ---------- */
+  const world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
+  world.timestep = DT;
+  const smoothEdges = RAPIER.TriMeshFlags?.FIX_INTERNAL_EDGES;   // no bumps at triangle seams
+
+  // Sweeps a convex section (points [right, up], clockwise seen from behind) along the track.
+  function sweep(section, s0, s1, { shift = () => 0, friction = 1.2, materials }) {
+    const n = Math.ceil((s1 - s0) / 2), k = section.length, f = newFrame();
+    const rings = [];
+    for (let i = 0; i <= n; i++) {
+      const s = s0 + (s1 - s0) * i / n;
+      frameAt(s, f);
+      rings.push({ s, pts: section.map(([r, u]) => local(f, r + shift(s), u, 0)) });
+    }
+    // Collision: one closed mesh with shared vertices, faces pointing out
+    const cv = [], ci = [];
+    for (const r of rings) for (const p of r.pts) cv.push(p.x, p.y, p.z);
+    for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) {
+      const a0 = i * k + j, b0 = i * k + (j + 1) % k, a1 = a0 + k, b1 = b0 + k;
+      ci.push(a0, b0, b1, a0, b1, a1);
+    }
+    for (let j = 1; j < k - 1; j++) { ci.push(0, j + 1, j); const e = n * k; ci.push(e, e + j, e + j + 1); }
+    world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(cv), new Uint32Array(ci), smoothEdges)
+      .setFriction(friction).setRestitution(0)
+      .setFrictionCombineRule(friction === 0 ? RAPIER.CoefficientCombineRule.Min : RAPIER.CoefficientCombineRule.Average));
+
+    // Visual: separate vertices per side, so corners stay crisp
+    const v = [], uv = [], idx = [], geo = new THREE.BufferGeometry();
+    let topCount = 0;
+    for (let j = 0; j < k; j++) {
+      const base = v.length / 3;
+      for (const r of rings) {
+        const a = r.pts[j], b = r.pts[(j + 1) % k];
+        v.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        uv.push(0, r.s / 10, 1, r.s / 10);
+      }
+      for (let i = 0; i < n; i++) { const o = base + i * 2; idx.push(o, o + 1, o + 3, o, o + 3, o + 2); }
+      if (j === 0) topCount = idx.length;
+    }
+    for (const end of [0, n]) {
+      const base = v.length / 3;
+      for (const p of rings[end].pts) { v.push(p.x, p.y, p.z); uv.push(0, 0); }
+      for (let j = 1; j < k - 1; j++) end === 0 ? idx.push(base, base + j + 1, base + j) : idx.push(base, base + j, base + j + 1);
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    geo.addGroup(0, topCount, 0); geo.addGroup(topCount, idx.length - topCount, 1);
+    const mesh = new THREE.Mesh(geo, materials);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    return mesh;
+  }
+
+  const DECK = [[-HALF_W, 0], [HALF_W, 0], [HALF_W, -0.6], [2.5, -1.7], [-2.5, -1.7], [-HALF_W, -0.6]];
+  sweep(DECK, 0, GAP[0], { materials: [mat.deck, mat.side] });
+  sweep(DECK, GAP[1], LENGTH, { materials: [mat.deck, mat.side] });
+  for (const [side, a, b] of RAILS) {
+    // A rail that starts mid-track flares outward, so its end funnels the marble instead of stopping it
+    const flare = (s) => a === 0 ? 0 : side * 1.8 * (1 - smooth(a, a + 14, s));
+    const x0 = side < 0 ? -5.25 : 4.65;
+    sweep([[x0, 1.3], [x0 + 0.6, 1.3], [x0 + 0.6, -0.4], [x0, -0.4]], a, b,
+      { shift: flare, friction: 0, materials: [mat.cream, mat.rail] }).castShadow = true;
+  }
+
+  // Static boxes are collected per material and drawn as instances
+  const boxes = new Map();
+  function box(material, f, r, u, fwd, w, h, d) {
+    if (!boxes.has(material)) boxes.set(material, []);
+    boxes.get(material).push(new THREE.Matrix4().compose(local(f, r, u, fwd), basisQuat(f), new V3(w, h, d)));
+  }
+  for (const s of [0.5, LENGTH - 0.5]) {               // end stops
+    const f = frameAt(s), c = local(f, 0, 0.9, 0), q = basisQuat(f);
+    box(mat.rail, f, 0, 0.9, 0, 10.5, 2.6, 0.9);
+    world.createCollider(RAPIER.ColliderDesc.cuboid(5.25, 1.3, 0.45).setTranslation(c.x, c.y, c.z).setRotation(q).setFriction(0)
+      .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min));
+  }
+
+  /* ---------- Checkpoints ---------- */
+  const checkpoints = CHECKPOINTS.map((s) => {
+    const f = frameAt(s), q = basisQuat(f);
+    const m = new THREE.MeshBasicMaterial({ color: 0xffedcc });
+    const g = new THREE.Group();
+    g.position.copy(f.p); g.quaternion.copy(q);
+    const part = (x, y, w, h, d) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, 0); b.castShadow = true; g.add(b); };
+    part(0, 8.6, 12.2, 0.35, 0.35);
+    part(0, 0.0, 10, 0.05, 0.7);
+    for (const side of [-1, 1]) { part(side * 5.95, 3.6, 0.35, 10, 0.35); part(side * 4.9, 7.6, 1.7, 1.7, 0.08); }
+    scene.add(g);
+    return { s, m };
+  });
+
+  /* ---------- Hammers ---------- */
+  const PIVOT = 15, ARM = 13, SWING = THREE.MathUtils.degToRad(58);
+  const Z = new V3(0, 0, 1);
+  const hammers = HAMMERS.map((h) => {
+    const f = frameAt(h.s), base = basisQuat(f), pivot = local(f, 0, PIVOT, 0);
+    for (const e of [-3, 3]) {
+      box(mat.dark, f, 0, PIVOT, e, 13.6, 0.7, 0.6);
+      box(mat.dark, f, 0, -2.1, e, 13.6, 0.6, 0.6);
+      for (const side of [-1, 1]) box(mat.dark, f, side * 6.5, 6.45, e, 0.6, 17.6, 0.6);
+    }
+    box(mat.cream, f, 0, PIVOT, 0, 0.7, 0.7, 6.8);
+    const decal = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.6),
+      new THREE.MeshStandardMaterial({ map: dangerTex, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    decal.position.copy(local(f, 0, 0.03, 0));
+    decal.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.R, f.F, f.U));
+    decal.receiveShadow = true;
+    scene.add(decal);
+
+    const g = new THREE.Group();
+    g.position.copy(pivot);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, ARM, 10), mat.cream);
+    arm.position.y = -ARM / 2;
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.7, 4.4, 28), mat.red);
+    head.rotation.z = Math.PI / 2; head.position.y = -ARM;
+    g.add(arm, head);
+    for (const e of [-1, 1]) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.82, 1.82, 0.5, 28), mat.dark);
+      cap.rotation.z = Math.PI / 2; cap.position.set(e * 2.0, -ARM, 0); g.add(cap);
+    }
+    g.traverse((o) => { o.castShadow = true; });
+    scene.add(g);
+
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(pivot.x, pivot.y, pivot.z).setRotation(base));
+    world.createCollider(RAPIER.ColliderDesc.cylinder(2.25, 1.75).setTranslation(0, -ARM, 0)
+      .setRotation(new THREE.Quaternion().setFromAxisAngle(Z, Math.PI / 2)).setFriction(0.2).setRestitution(0.25), body);
+    const spin = new THREE.Quaternion(), q = new THREE.Quaternion();
+    const pose = (t) => q.copy(base).multiply(spin.setFromAxisAngle(Z, SWING * Math.sin(t * 2 * Math.PI / h.period + h.phase)));
+    return { s: h.s, g, body, pose };
+  });
+
+  /* ---------- The one moving platform ---------- */
+  const PLAT_AMP = 6.5, PLAT_W = 2 * Math.PI / 5.6;
+  const platform = (() => {
+    const f = frameAt((GAP[0] + GAP[1]) / 2), len = GAP[1] - GAP[0] - 1.0;
+    // Tilted by a hair: a touch low where you roll on, a touch high where you roll off, so neither edge trips you
+    const quat = basisQuat(f).multiply(new THREE.Quaternion().setFromAxisAngle(new V3(1, 0, 0), 0.0022));
+    const geo = new THREE.BoxGeometry(11, 1, len);
+    const top = canvasTexture(256, 512, (g, w, h) => {
+      g.fillStyle = '#e98a3c'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#ffe2ad'; g.fillRect(14, 14, w - 28, h - 28);
+      g.strokeStyle = '#e98a3c'; g.lineWidth = 13;
+      for (let y = 90; y < h; y += 110) { g.beginPath(); g.moveTo(w / 2 - 45, y + 26); g.lineTo(w / 2, y - 14); g.lineTo(w / 2 + 45, y + 26); g.stroke(); }
+    });
+    const side = new THREE.MeshLambertMaterial({ color: 0xc9602a });
+    const mesh = new THREE.Mesh(geo, [side, side, new THREE.MeshStandardMaterial({ map: top, roughness: 0.55 }), side, side, side]);
+    mesh.quaternion.copy(quat); mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    for (const e of [-8, 8]) box(mat.dark, f, 0, -1.8, e, PLAT_AMP * 2 + 11, 0.5, 0.7);   // the beams it slides on
+    const centre = local(f, 0, -0.5, 0), pos = new V3(), vel = new V3();
+    const at = (t) => pos.copy(centre).addScaledVector(f.R, PLAT_AMP * Math.sin(t * PLAT_W));
+    const velocity = (t) => vel.copy(f.R).multiplyScalar(PLAT_AMP * PLAT_W * Math.cos(t * PLAT_W));
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(centre.x, centre.y, centre.z).setRotation(quat));
+    const collider = world.createCollider(RAPIER.ColliderDesc.cuboid(5.5, 0.5, len / 2).setFriction(1.2).setRestitution(0), body);
+    return { mesh, body, collider, at, velocity };
+  })();
+
+  /* ---------- The ring ---------- */
+  const RING_R = 10, ringFrame = frameAt(RING_S), ringCentre = local(ringFrame, 0, 7, 0);
+  const ringGroup = new THREE.Group();
+  ringGroup.position.copy(ringCentre); ringGroup.quaternion.copy(basisQuat(ringFrame));
+  ringGroup.add(
+    new THREE.Mesh(new THREE.TorusGeometry(RING_R, 0.75, 14, 72), new THREE.MeshBasicMaterial({ color: GOAL, fog: false })),
+    new THREE.Mesh(new THREE.TorusGeometry(RING_R + 1.5, 0.22, 8, 72), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false })));
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: canvasTexture(128, 128, (g) => {
+      const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      r.addColorStop(0, 'rgba(120,255,238,.35)'); r.addColorStop(0.55, 'rgba(90,245,225,.30)'); r.addColorStop(1, 'rgba(77,245,224,0)');
+      g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+    }), transparent: true, depthWrite: false, fog: false,
+  }));
+  halo.position.copy(ringCentre);
+  scene.add(ringGroup, halo);
+
+  { // Flush the static boxes
+    const unit = new THREE.BoxGeometry(1, 1, 1);
+    for (const [m, list] of boxes) {
+      const im = new THREE.InstancedMesh(unit, m, list.length);
+      list.forEach((x, i) => im.setMatrixAt(i, x));
+      im.castShadow = true; im.frustumCulled = false;
+      scene.add(im);
+    }
+  }
+
+  /* ---------- Marble ---------- */
+  const glass = { uNoise: { value: noiseTex }, uM: { value: new THREE.Matrix4() }, uGround: { value: 1 } };
+  const marble = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.ShaderMaterial({
+    uniforms: glass,
+    vertexShader: /* glsl */`varying vec3 vL, vC; void main() {
+      vL = position; vC = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */`${SKY_GLSL}
+      uniform mat4 uM; uniform float uGround; varying vec3 vL, vC;
+      vec3 around(vec3 d) { return mix(sky(d), mix(${glc(0xc98a5e)}, ${glc(0xe2c594)}, uGround), 1.0 - smoothstep(-0.22, 0.02, d.y)); }
+      void main() {
+        mat3 rot = mat3(uM);
+        vec3 n = normalize(vL), rd = normalize(vL - vC);
+        float facing = clamp(-dot(rd, n), 0.0, 1.0);
+        vec3 rf = refract(rd, n, 0.667);
+        float chord = max(-2.0 * dot(rf, n), 0.0);
+        // Three twisted colour vanes inside, like a cat's-eye marble; they make the roll visible
+        vec3 acc = vec3(0.0); float a = 0.0;
+        for (int i = 0; i < 16; i++) {
+          vec3 p = n + rf * chord * (float(i) + 0.5) / 16.0;
+          float r = length(p.xz);
+          float ang = atan(p.z, p.x + 1e-5) + p.y * 1.7;
+          float vane = 1.0 - smoothstep(0.05, 0.24, abs(sin(ang * 1.5)) * r);
+          vane *= (1.0 - smoothstep(0.58, 0.76, r)) * (1.0 - smoothstep(0.62, 0.86, abs(p.y)));
+          float id = mod(floor(ang * 0.4774648 + 0.5), 3.0);
+          vec3 vc = id < 0.5 ? ${glc(0xe2401f)} : (id < 1.5 ? ${glc(0x0c7f8f)} : ${glc(0xfff0cf)});
+          float da = vane * 0.38 * (1.0 - a);
+          acc += vc * da * (0.8 + 0.5 * dot(rot * p, KEY)); a += da;
+        }
+        vec3 q = normalize(n + rf * chord);
+        vec3 ex = refract(rf, -q, 1.5);
+        if (dot(ex, ex) < 0.01) ex = rf;
+        vec3 c = acc + around(normalize(rot * ex)) * mix(vec3(1.0), ${glc(0x9fe0d6)}, 0.35 + 0.3 * chord) * (1.0 - a);
+        c *= mix(0.45, 1.0, smoothstep(0.0, 0.45, facing));
+        vec3 rl = normalize(rot * reflect(rd, n));
+        c = mix(c, around(rl), 0.04 + 0.90 * pow(1.0 - facing, 4.0));
+        float s = max(dot(rl, KEY), 0.0);
+        c += vec3(1.0, 0.92, 0.78) * (pow(s, 350.0) * 3.0 + pow(s, 30.0) * 0.22);
+        gl_FragColor = vec4(c, 1.0); ${OUT_GLSL}
+      }`,
+  }));
+  marble.castShadow = true;
+  scene.add(marble);
+  glass.uM.value = marble.matrixWorld;                 // shared, so it always matches the drawn pose
+
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setCanSleep(false).setAngularDamping(0.05));
+  const ball = world.createCollider(RAPIER.ColliderDesc.ball(1).setMass(MASS).setFriction(1.2).setRestitution(0), body);
+
+  /* ---------- Input ---------- */
+  const down = new Set();
+  const KEYS = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (KEYS[e.code]) {
+      e.preventDefault(); down.add(e.code);
+      if (state === 'ready') { state = 'play'; message.style.opacity = 0; hintTimer = 5; }
+      return;
+    }
+    if (e.repeat) return;
+    if (state === 'won' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR')) { e.preventDefault(); restart(); }
+    else if (e.code === 'KeyR' && state === 'play') beginRespawn();
+  });
+  window.addEventListener('keyup', (e) => down.delete(e.code));
+  window.addEventListener('blur', () => down.clear());
+  const held = (k) => { for (const c of down) if (KEYS[c] === k) return 1; return 0; };
+
+  /* ---------- Game state ---------- */
+  let state = 'ready';                 // ready, play, fade, won
+  let simTime = 0, trackS = START_S, reached = -1, stun = 0, fadeTimer = 0, toastTimer = 0, hintTimer = Infinity;
+  let height = 1, side = 0, grounded = false;
+  const cur = new V3(), prev = new V3(), curQ = new THREE.Quaternion(), prevQ = new THREE.Quaternion();
+  const vel = new V3(), before = new V3(), rel = new V3(), push = new V3(), fwd = new V3(), right = new V3(), tmp = new V3();
+  const fr = newFrame(), ahead = newFrame();
+
+  function place(s, speed) {
+    frameAt(s, fr);
+    const p = local(fr, 0, 1.03, 0), v = fr.F.clone().multiplyScalar(speed), w = new V3().crossVectors(fr.U, v);
+    body.setTranslation(p, true); body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    body.setLinvel(v, true); body.setAngvel(w, true);
+    cur.copy(p); prev.copy(p); curQ.identity(); prevQ.identity(); vel.copy(v);
+    trackS = s; height = 1; side = 0; stun = 0; grounded = false;
+    snapCamera();
+  }
+  function beginRespawn() { state = 'fade'; fadeTimer = 0.22; veil.style.opacity = 1; }
+  function restart() {
+    reached = -1;
+    for (const c of checkpoints) c.m.color.set(0xffedcc);
+    message.style.opacity = 0; toast.style.opacity = 0; toastTimer = 0;
+    state = 'play';
+    place(START_S, 0);
+  }
+  function win() {
+    state = 'won';
+    toast.style.opacity = 0; hint.style.opacity = 0; hintTimer = 0;
+    showMessage('Through the ring!', 'Press Space to roll again', true);
+  }
+
+  function locate() {                  // where the marble is, measured along the track
+    let best = Infinity, bi = 0;
+    const c = Math.round(trackS);
+    for (let i = Math.max(0, c - 8); i <= Math.min(LENGTH, c + 8); i++) {
+      const d = samples[i].p.distanceToSquared(cur);
+      if (d < best) { best = d; bi = i; }
+    }
+    frameAt(bi, fr);
+    trackS = clamp(bi + clamp(tmp.subVectors(cur, fr.p).dot(fr.F), -1, 1), 0, LENGTH);
+    frameAt(trackS, fr);
+    tmp.subVectors(cur, fr.p);
+    height = tmp.dot(fr.U); side = tmp.dot(fr.R);
+  }
+
+  const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+  function drive() {
+    ray.origin = body.translation();
+    const hit = world.castRay(ray, 1.4, true, undefined, undefined, ball);
+    grounded = !!hit;
+    rel.copy(vel);
+    if (hit && hit.collider.handle === platform.collider.handle) rel.sub(platform.velocity(simTime));
+    frameAt(trackS + 3, ahead);
+    fwd.set(-Math.sin(ahead.yaw), 0, -Math.cos(ahead.yaw));
+    right.set(-fwd.z, 0, fwd.x);
+    const vF = rel.dot(fwd), vR = rel.dot(right);
+    if (state === 'won') {
+      if (grounded) body.applyImpulse(push.copy(fwd).multiplyScalar(-2.2 * vF).addScaledVector(right, -2 * vR).multiplyScalar(MASS * ROLL * DT), true);
+      return;
+    }
+    if (state !== 'play' || height < -0.5 || stun > 0) return;
+    const go = held('f'), brake = held('b'), steer = held('r') - held('l');
+    let aF, aR;
+    if (grounded) {
+      if (brake) aF = vF > 0.5 ? -22 : -Math.max(0, 9 + vF);         // brake first, then a slow reverse
+      else if (go) aF = Math.min(vF < 0 ? 22 : 14, 0.52 * (TOP_SPEED - vF));
+      else aF = -0.25 * vF;
+      aR = steer * 21 - (steer ? 1.5 : 2.1) * vR;                    // momentum carries, grip follows
+      push.copy(fwd).multiplyScalar(aF).addScaledVector(right, aR).multiplyScalar(MASS * ROLL * DT);
+    } else {
+      push.copy(fwd).multiplyScalar((go - brake) * 3).addScaledVector(right, steer * 6).multiplyScalar(MASS * DT);
+    }
+    body.applyImpulse(push, true);
+  }
+
+  function step() {
+    simTime += DT;
+    if (state === 'fade') { fadeTimer -= DT; if (fadeTimer <= 0) { place(reached < 0 ? START_S : CHECKPOINTS[reached], 5); veil.style.opacity = 0; state = 'play'; } }
+    stun = Math.max(0, stun - DT);
+    prev.copy(cur); prevQ.copy(curQ);
+    if (state === 'ready') { body.setLinvel({ x: 0, y: 0, z: 0 }, true); body.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+    else drive();
+    for (const h of hammers) h.body.setNextKinematicRotation(h.pose(simTime));
+    platform.body.setNextKinematicTranslation(platform.at(simTime));
+
+    before.copy(body.linvel());
+    world.step();
+    cur.copy(body.translation()); curQ.copy(body.rotation()); vel.copy(body.linvel());
+    if (state === 'ready') return;
+    locate();
+    if (state !== 'play') return;
+
+    // A hammer blow: loosen control for a moment and lift the marble, so the hit really lands
+    if (stun === 0 && before.distanceTo(vel) > 6 && hammers.some((h) => Math.abs(h.s - trackS) < 6)) {
+      stun = 0.5;
+      body.applyImpulse({ x: 0, y: MASS * 4, z: 0 }, true);
+    }
+    const onTrack = Math.abs(side) < 6.5 && height > -0.5 && height < 6;
+    if (onTrack) for (let i = reached + 1; i < checkpoints.length; i++) {
+      if (trackS < CHECKPOINTS[i]) break;
+      reached = i; checkpoints[i].m.color.set(GOAL);
+      toast.style.opacity = 1; toastTimer = 1.2;
+    }
+    // Through the ring: the marble's centre crosses the ring's plane inside its opening
+    const dNow = tmp.subVectors(cur, ringCentre).dot(ringFrame.F);
+    const radial = Math.sqrt(Math.max(0, tmp.lengthSq() - dNow * dNow));
+    const dPrev = tmp.subVectors(prev, ringCentre).dot(ringFrame.F);
+    if (dPrev < 0 && dNow >= 0 && radial < RING_R - 0.75) { win(); return; }
+
+    if (height < -9 || Math.abs(side) > 45) beginRespawn();
+  }
+
+  /* ---------- Camera: heading comes from the track, never from the marble's spin ---------- */
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const focus = new V3(), shown = new V3(), look = new V3(), camF = new V3();
+  let camYaw = 0, camPitch = 0, camSpeed = 0;
+  function snapCamera() {
+    focus.copy(cur); frameAt(trackS + 9, ahead);
+    camYaw = ahead.yaw; camPitch = ahead.pitch; camSpeed = 0;
+  }
+  function updateCamera(dt) {
+    const ease = (rate) => 1 - Math.exp(-rate * dt);
+    const falling = state === 'fade' || height < -0.5 || Math.abs(side) > 6.5;
+    const kx = ease(falling ? 4 : 18);
+    focus.x = lerp(focus.x, shown.x, kx); focus.z = lerp(focus.z, shown.z, kx);
+    focus.y = lerp(focus.y, falling ? Math.max(shown.y, fr.p.y - 3) : shown.y, ease(10));
+    frameAt(trackS + 9, ahead);
+    camYaw += clamp((ahead.yaw - camYaw) * ease(4), -1.3 * dt, 1.3 * dt);
+    camPitch = lerp(camPitch, ahead.pitch, ease(3));
+    camSpeed = lerp(camSpeed, clamp(Math.hypot(vel.x, vel.z) / TOP_SPEED, 0, 1.1), ease(2));
+    camF.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+    camera.position.copy(focus).addScaledVector(camF, -(10.5 + camSpeed * 1.5));
+    camera.position.y += 5.2;
+    look.copy(focus).addScaledVector(camF, 14);
+    look.y += 1.4 + Math.tan(camPitch) * 9;
+    camera.lookAt(look);
+    const fov = calm ? 64 : 61 + camSpeed * 6;
+    if (Math.abs(fov - camera.fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  }
+
+  /* ---------- Loop ---------- */
+  let last = performance.now(), bank = 0, slowSum = 0, slowCount = 0, warm = 0;
+  const TEXEL = SHADOW_R * 2 / 1024;
+  function frame() {
+    const now = performance.now(), raw = Math.max(0, (now - last) / 1000), dt = Math.min(raw, 0.1);
+    last = now;
+    bank += dt;
+    while (bank >= DT) { step(); bank -= DT; }
+    const alpha = bank / DT, tShown = simTime - (1 - alpha) * DT;
+
+    shown.lerpVectors(prev, cur, alpha);
+    marble.position.copy(shown);
+    marble.quaternion.slerpQuaternions(prevQ, curQ, alpha);
+    glass.uGround.value = lerp(glass.uGround.value, grounded ? 1 : 0, 1 - Math.exp(-8 * dt));
+    for (const h of hammers) h.g.quaternion.copy(h.pose(tShown));
+    platform.mesh.position.copy(platform.at(tShown));
+    updateCamera(dt);
+
+    dome.position.copy(camera.position);
+    sea.position.x = camera.position.x; sea.position.z = camera.position.z;
+    seaTime.value = simTime;
+    halo.scale.setScalar(Math.max(36, camera.position.distanceTo(ringCentre) * 0.055));
+
+    // The shadow area follows the marble in whole texels, so edges do not shimmer
+    tmp.copy(shown).addScaledVector(camF, 14);
+    const lx = tmp.dot(lightX), ly = tmp.dot(lightY);
+    tmp.addScaledVector(lightX, Math.round(lx / TEXEL) * TEXEL - lx).addScaledVector(lightY, Math.round(ly / TEXEL) * TEXEL - ly);
+    key.target.position.copy(tmp);
+    key.position.copy(tmp).addScaledVector(KEY, 75);
+
+    if (toastTimer > 0 && (toastTimer -= dt) <= 0) toast.style.opacity = 0;
+    if (hintTimer > 0 && (hintTimer -= dt) <= 0) hint.style.opacity = 0;
+    renderer.render(scene, camera);
+
+    // Lower the resolution if the laptop cannot hold about 48 frames a second
+    warm += dt;
+    if (warm > 2 && raw < 0.25) {
+      slowSum += raw;
+      if (++slowCount === 75) {
+        if (slowSum / 75 > 1 / 48 && pixelRatio > 0.6) { pixelRatio = Math.max(0.6, pixelRatio * 0.85); renderer.setPixelRatio(pixelRatio); }
+        slowSum = slowCount = 0;
+      }
+    }
+  }
+
+  place(START_S, 0);
+  showMessage('Sundown Roller', 'Roll through the big turquoise ring at the end of the track. Press W or the Up arrow to go.');
+  hint.style.opacity = 1; veil.style.opacity = 0;
+  renderer.setAnimationLoop(frame);
+}
+</script>
+</body>
+</html>
