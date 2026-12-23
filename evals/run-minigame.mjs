@@ -29,6 +29,18 @@ const common = [
   "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
   "--output-format", "stream-json", "--verbose",
 ];
+// Plan safety: no new work starts once the plan is nearly used up or extra usage would pay for it.
+let stopReason = "";
+let planUsed = 0;
+function watchPlan(events) {
+  for (const info of events.map((e) => e.rate_limit_info).filter(Boolean)) {
+    const used = Math.max(0, ...Object.values(info.unifiedWindows ?? {}).map((w) => w.utilization ?? 0));
+    planUsed = Math.max(planUsed, used);
+    if (info.isUsingOverage) stopReason = "extra usage is active";
+    else if (info.status === "rejected") stopReason = "plan limit reached";
+    else if (used >= 0.85) stopReason = "plan is over 85% used";
+  }
+}
 const asText = (c) => (typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(""));
 
 function claude(cwd, prompt, args) {
@@ -44,6 +56,7 @@ function claude(cwd, prompt, args) {
     p.on("close", () => {
       clearTimeout(timer);
       const events = out.split("\n").flatMap(parse);
+      watchPlan(events);
       const r = events.find((e) => e.type === "result") ?? {};
       const toolText = events
         .filter((e) => e.type === "user" && Array.isArray(e.message?.content))
@@ -81,6 +94,7 @@ async function translate(arm) {
 async function build(job) {
   const translation = await translate(job.arm);
   if (!translation.prompt) return { ...job, translation, error: "translation failed" };
+  if (stopReason) return { ...job, translation, error: `not built: ${stopReason}` };
   const cwd = folder();
   const { toolText, ...result } = await claude(cwd, `${translation.prompt}\n\n${spec.suffix}`, [
     "--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits", "--disable-slash-commands",
@@ -105,10 +119,10 @@ const queue = [...jobs];
 const finished = [];
 await Promise.all(Array.from({ length: 3 }, async () => {
   for (let job; (job = queue.shift()); ) {
-    const r = await build(job);
+    const r = stopReason ? { ...job, error: `not built: ${stopReason}` } : await build(job);
     finished.push(r);
     // Say nothing that reveals the group.
-    console.log(`Game ${r.game}: ${r.error ?? "built"} (${finished.length}/${jobs.length})`);
+    console.log(`Game ${r.game}: ${r.error ?? "built"} (${finished.length}/${jobs.length}), plan ${Math.round(planUsed * 100)}% used`);
   }
 }));
 finished.sort((a, b) => a.game - b.game);

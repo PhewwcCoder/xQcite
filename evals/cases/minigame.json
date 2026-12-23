@@ -18,5 +18,9 @@
   },
   "playerRatings": ["Jump feel, 1 floaty to 5 snappy", "Looks, 1 to 5", "Fun, 1 to 5"],
   "rule": "One point per checklist line. xQcite helped on this rant if its average checklist score is at least 1 point above both other groups and its average player rating is not lower than either. If only one half holds, the result is mixed. Otherwise it did not help. Three games per group is a small sample, so report every score.",
+  "rounds": {
+    "minigame-haiku": "claude-haiku-5-5, 3 games per group",
+    "minigame-opus": "claude-opus-5-6, 2 games per group. Same rant, checklist, rule and unchanged xQcite skill. Planned after the Haiku result was known."
+  },
   "blind": "Games get shuffled numbers. The key is opened only after the checklist scores and the player's ratings are saved."
 }
