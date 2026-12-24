@@ -1,0 +1,11 @@
+{
+  "note": "Rated by the project owner before key.json was opened. Scale 1 to 5. No notes were given.",
+  "games": {
+    "1": { "rolling": 3, "looks": 4, "fun": 3 },
+    "2": { "rolling": 3, "looks": 3, "fun": 3 },
+    "3": { "rolling": 4, "looks": 4, "fun": 3 },
+    "4": { "rolling": 2, "looks": 4, "fun": 1 },
+    "5": { "rolling": 2, "looks": 3, "fun": 2 },
+    "6": { "rolling": 1, "looks": 2, "fun": 1 }
+  }
+}
