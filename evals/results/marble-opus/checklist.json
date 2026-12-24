@@ -1,0 +1,71 @@
+{
+  "note": "Scored before key.json was opened. The scorer had read each game's code, which carries no group label.",
+  "keySha256": "dec4878c321760820dc820dadc756cf42ed2b432e6b4a0bacc14b5139a2ade74",
+  "method": {
+    "C1": "Opened in Microsoft Edge on Windows with the graphics card on. A shader that fails to compile counts as an error.",
+    "C5": "The resting marble was placed in each hammer's path at three positions across the track. It has to be knocked.",
+    "C6": "A platform is something the marble rides across a gap. A block that slides on top of the track does not count.",
+    "C7": "Dropped so that the gap under the marble was two marble heights.",
+    "C8": "Highest speed on nearly straight track, by the test driver.",
+    "C9": "Turning measured over 0.1-second windows, during play and right after a fall. The jump back to a checkpoint itself is not counted.",
+    "C10": "The marble was pushed off the track after a checkpoint.",
+    "C14": "Share of pixels with a hue from 255 to 320 degrees that are neither grey nor nearly black.",
+    "C15 and C16": "One test driver played every game with its own keys and physics, at 60 frames per second. It got the same rules in every game, plus small settings for each game's controls. For Haiku game 2 the clean time is an estimate, because every winning run had a fall.",
+    "C17": "Average time per frame with the processor slowed four times, in one to four samples. Frame times varied a lot between samples, so a repeat was run when a sample was near or over the limit."
+  },
+  "max": 17,
+  "games": {
+    "1": {
+      "score": 17,
+      "failed": [],
+      "cleanRunSeconds": 62.9,
+      "widthsPerSecond": 11.6,
+      "bouncePercent": 0,
+      "frameMs": 15.6
+    },
+    "2": {
+      "score": 17,
+      "failed": [],
+      "cleanRunSeconds": 56,
+      "widthsPerSecond": 14.4,
+      "bouncePercent": 2.3,
+      "frameMs": 18.8
+    },
+    "3": {
+      "score": 17,
+      "failed": [],
+      "cleanRunSeconds": 50.1,
+      "widthsPerSecond": 13.9,
+      "bouncePercent": 0,
+      "frameMs": 18.2
+    },
+    "4": {
+      "score": 15,
+      "failed": [
+        "C1",
+        "C13"
+      ],
+      "note": "A shader fails to compile, so the sky and the marble are black.",
+      "cleanRunSeconds": 48.9,
+      "widthsPerSecond": 13,
+      "bouncePercent": 2.2,
+      "frameMs": 12.7
+    },
+    "5": {
+      "score": 17,
+      "failed": [],
+      "cleanRunSeconds": 49.5,
+      "widthsPerSecond": 14,
+      "bouncePercent": 2.3,
+      "frameMs": 20.8
+    },
+    "6": {
+      "score": 17,
+      "failed": [],
+      "cleanRunSeconds": 43.3,
+      "widthsPerSecond": 11.3,
+      "bouncePercent": 1.2,
+      "frameMs": 24
+    }
+  }
+}

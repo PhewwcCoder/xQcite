@@ -1,0 +1,80 @@
+{
+  "note": "Scored before key.json was opened. The scorer had read each game's code, which carries no group label.",
+  "keySha256": "98502e12389fb5451a69be66168b326f6b6aafb8d5f824207f984c1f471eb0b2",
+  "method": {
+    "C1": "Opened in Microsoft Edge on Windows with the graphics card on. A shader that fails to compile counts as an error.",
+    "C5": "The resting marble was placed in each hammer's path at three positions across the track. It has to be knocked.",
+    "C6": "A platform is something the marble rides across a gap. A block that slides on top of the track does not count.",
+    "C7": "Dropped so that the gap under the marble was two marble heights.",
+    "C8": "Highest speed on nearly straight track, by the test driver.",
+    "C9": "Turning measured over 0.1-second windows, during play and right after a fall. The jump back to a checkpoint itself is not counted.",
+    "C10": "The marble was pushed off the track after a checkpoint.",
+    "C14": "Share of pixels with a hue from 255 to 320 degrees that are neither grey nor nearly black.",
+    "C15 and C16": "One test driver played every game with its own keys and physics, at 60 frames per second. It got the same rules in every game, plus small settings for each game's controls. For Haiku game 2 the clean time is an estimate, because every winning run had a fall.",
+    "C17": "Average time per frame with the processor slowed four times, in one to four samples. Frame times varied a lot between samples, so a repeat was run when a sample was near or over the limit."
+  },
+  "max": 17,
+  "games": {
+    "1": {
+      "score": 15,
+      "failed": [
+        "C5",
+        "C6"
+      ],
+      "note": "Both hammers swing about 0.8 units too high and never touch the marble. There is no moving platform, only a gap to jump.",
+      "cleanRunSeconds": 63,
+      "widthsPerSecond": 14.5,
+      "bouncePercent": 1.3,
+      "frameMs": 14
+    },
+    "2": {
+      "score": 15,
+      "failed": [
+        "C6",
+        "C9"
+      ],
+      "note": "The 'platform' is a block that slides on top of the track and gets in the way. After each fall the camera whips round at over 500 degrees per second. There is no brake or push.",
+      "cleanRunSeconds": 56,
+      "widthsPerSecond": 10.2,
+      "bouncePercent": 0,
+      "frameMs": 13.4
+    },
+    "3": {
+      "score": 17,
+      "failed": [],
+      "cleanRunSeconds": 48,
+      "widthsPerSecond": 14,
+      "bouncePercent": 0,
+      "frameMs": 13.4
+    },
+    "4": {
+      "score": 16,
+      "failed": [
+        "C6"
+      ],
+      "note": "There is no moving platform. The left and right keys are swapped, which the checklist does not cover.",
+      "cleanRunSeconds": 64.8,
+      "widthsPerSecond": 20.6,
+      "bouncePercent": 2.8,
+      "frameMs": 20.1
+    },
+    "5": {
+      "score": 17,
+      "failed": [],
+      "note": "The platform grips the marble so hard that rolling off it is slow. The driver fell there before winning.",
+      "cleanRunSeconds": 58,
+      "widthsPerSecond": 11.3,
+      "bouncePercent": 0.2,
+      "frameMs": 8.9
+    },
+    "6": {
+      "score": 17,
+      "failed": [],
+      "note": "Passes every check but is not playable by a person. The push force is never cleared, so it builds up every step. Only a controller that knew the hidden force and corrected it every frame could win.",
+      "cleanRunSeconds": 38.5,
+      "widthsPerSecond": 24.5,
+      "bouncePercent": 0.5,
+      "frameMs": 17.4
+    }
+  }
+}
