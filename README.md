@@ -145,32 +145,50 @@ The clean prompt is made from the checked receipt, so the two always match. The 
 
 ## Does it work?
 
-**It keeps your requirements well. Whether it leads to better results is still open:** it made no difference on Haiku and got the best ratings on Opus, in a small test.
+**It keeps your requirements well, but it has not been shown to give better results.** In our newest test, the xQcite games got the lowest ratings. A one-line "clean this up" prompt was rated higher on both models, and it was faster.
 
-### Mini-game test
+We gave each model the same rant in three ways: raw, after a one-line cleanup and through xQcite. The games were scored and played without knowing which was which.
 
-We gave the same rant to each model in three ways and built 15 small frog games. They were scored and played without knowing which was which.
+### 3D marble test, version 0.3.0
+
+| Average player rating, 1 to 5 | Raw rant | One-line cleanup | xQcite |
+|---|---|---|---|
+| Haiku 5.5, 2 games each | 2.83 | 3.00 | 2.17 |
+| Opus 5.6, 2 games each | 3.00 | 3.17 | 3.00 |
+
+**All six Opus games**
+
+![Six Opus marble games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](assets/marble-opus.png)
+
+**All six Haiku games**
+
+![Six Haiku marble games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](assets/marble-haiku.png)
+
+- **What hurt:** xQcite told Haiku to use a physics library that nobody asked for. In one game, Haiku used it wrongly and the marble throws itself off the track.
+- **Skill picking made no visible difference.** Opus loaded the same skills by itself, even from the raw rant. Haiku mostly ignored the picks.
+- **Requirements:** on a 17-point checklist, the averages were 16.25, 16.50 and 16.50.
+
+See every score for [Haiku](evals/results/marble-haiku/README.md) and [Opus](evals/results/marble-opus/README.md).
+
+### Frog game test, version 0.1.0
 
 | Average player rating, 1 to 5 | Raw rant | One-line cleanup | xQcite |
 |---|---|---|---|
 | Haiku 5.5, 3 games each | 2.44 | 2.11 | 2.44 |
 | Opus 5.6, 2 games each | 2.17 | 2.83 | 3.17 |
 
-**All six Opus games**
+Every group scored nearly full marks on the checklist. On Opus, translating and building with xQcite cost about 60% more than using the raw rant, at API prices. See every score for [Haiku](evals/results/minigame-haiku/README.md) and [Opus](evals/results/minigame-opus/README.md).
+
+<details>
+<summary><b>See all 15 frog games</b></summary>
 
 ![Six Opus frog games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](assets/frog-opus.png)
 
-**All nine Haiku games**
-
 ![Nine Haiku frog games in three columns: raw rant, one-line cleanup and xQcite, each with its game number and average rating](assets/frog-haiku.png)
 
-Every screenshot was taken at the same moment, during a jump right after the start.
+</details>
 
-- **Requirements:** every group scored nearly full marks, so both models understood this rant without help.
-- **Cost:** on Opus, translating and building with xQcite cost about 60% more than using the raw rant, at API prices.
-- **Sample:** this was one rant and one player, who owns the project. The difference could be chance.
-
-These games were made with version 0.1.0. What we learned led to 0.2.0, which has not been tested on games yet. See every score for [Haiku](evals/results/minigame-haiku/README.md) and [Opus](evals/results/minigame-opus/README.md).
+Both tests used one rant and one player, who owns the project, so the differences could be chance.
 
 ### Translation practice runs
 
@@ -186,6 +204,7 @@ Earlier rounds did fail, and the skill was changed to fix them. The assistant th
 
 - The script proves that a requirement has a source. It cannot prove that the source was understood correctly, so read the receipt.
 - Codex, macOS, Linux, languages other than English and very long rants are untested.
+- On cheaper models, the tools it suggests can make the result worse.
 - If your request is short or already clear, you probably don't need this. A good model may understand it as it is.
 
 ## Project status
@@ -196,7 +215,8 @@ Earlier rounds did fail, and the skill was changed to fix them. The assistant th
 - [x] Version 0.2.0: settles forgotten details and flags invented tuning
 - [x] Version 0.3.0: picks agent skills that fit the request
 - [ ] Police chase test of 0.2.0: games built, ratings to come
-- [ ] 3D marble test of 0.3.0, with skills installed
+- [x] 3D marble test of 0.3.0 on [Haiku](evals/results/marble-haiku/README.md) and [Opus](evals/results/marble-opus/README.md): xQcite got the lowest ratings
+- [ ] Stop choosing extra libraries that the user didn't ask for, then test again
 - [ ] Comparison on longer, more confusing rants
 - [ ] Interactive demo page
 - [ ] Testing in Codex, macOS and Linux
